@@ -800,31 +800,34 @@ impl ViewFilter {
             });
         }
 
-        let (notice, body_text) = if att.content_disposition.kind.is_attachment() {
-            let notice = if let Some(filename) = att.filename() {
-                Some(format!("Attachment \"{filename}\"").into())
+        let (notice, body_text) =
+            if !path.is_empty() && att.content_disposition.kind.is_attachment() {
+                let notice = if let Some(filename) = att.filename() {
+                    Some(format!("Attachment \"{filename}\"").into())
+                } else {
+                    Some("Attachment".into())
+                };
+                (notice, ViewFilterContent::empty())
+            } else if let ContentType::Text { kind, .. } = &att.content_type {
+                (
+                    att.filename()
+                        .map(|filename| format!("Attachment \"{filename}\"").into()),
+                    ViewFilterContent::Filtered {
+                        inner: att.text(kind.clone()),
+                        metadata: None,
+                    },
+                )
             } else {
-                Some("Attachment".into())
+                (
+                    att.filename()
+                        .map(|filename| format!("Attachment \"{filename}\"").into()),
+                    ViewFilterContent::Filtered {
+                        inner: String::from_utf8_lossy(&att.decode(view_settings.charset.into()))
+                            .into(),
+                        metadata: None,
+                    },
+                )
             };
-            (notice, ViewFilterContent::empty())
-        } else if let ContentType::Text { kind, .. } = &att.content_type {
-            (
-                None,
-                ViewFilterContent::Filtered {
-                    inner: att.text(kind.clone()),
-                    metadata: None,
-                },
-            )
-        } else {
-            (
-                None,
-                ViewFilterContent::Filtered {
-                    inner: String::from_utf8_lossy(&att.decode(view_settings.charset.into()))
-                        .into(),
-                    metadata: None,
-                },
-            )
-        };
         Ok(Self {
             filter_invocation: None,
             content_type: att.content_type.clone(),
