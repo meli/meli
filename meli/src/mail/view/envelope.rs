@@ -78,7 +78,6 @@ pub struct EnvelopeView {
     pub subview: Option<Box<Self>>,
     pub dirty: bool,
     pub initialised: bool,
-    pub force_draw_headers: bool,
     pub options: ViewOptions,
     pub mail: Mail,
     pub body: Box<Attachment>,
@@ -92,6 +91,9 @@ pub struct EnvelopeView {
     pub headers_cursor: usize,
     pub force_charset: Option<Box<UIDialog<Option<Charset>>>>,
     pub view_settings: ViewSettings,
+    pub hdr_theme: ThemeAttribute,
+    pub hdr_name_theme: ThemeAttribute,
+    pub hdr_area_theme: ThemeAttribute,
     pub active_jobs: HashSet<JobId>,
     pub main_loop_handler: MainLoopHandler,
     pub id: ComponentId,
@@ -130,7 +132,6 @@ impl EnvelopeView {
             subview,
             dirty: true,
             initialised: false,
-            force_draw_headers: false,
             options: ViewOptions::default(),
             force_charset: None,
             attachment_tree: String::new(),
@@ -141,6 +142,9 @@ impl EnvelopeView {
             body_text: String::new(),
             filters: vec![],
             view_settings,
+            hdr_theme: Default::default(),
+            hdr_area_theme: Default::default(),
+            hdr_name_theme: Default::default(),
             headers_no: 5,
             headers_cursor: 0,
             mail,
@@ -627,16 +631,221 @@ impl EnvelopeView {
             });
         }
     }
+
+    fn draw_headers(&mut self, grid: &mut CellBuffer, area: Area, _: &mut Context) -> usize {
+        let envelope = &self.mail;
+        let height_p = self.pager.size().1;
+
+        let height = area
+            .height()
+            .saturating_sub(self.headers_no)
+            .saturating_sub(1);
+
+        self.headers_no = 0;
+        let mut skip_header_ctr = self.headers_cursor;
+        let sticky = self.view_settings.sticky_headers || height_p < height;
+        let mut y = 0;
+        macro_rules! print_header {
+                    ($(($header:path, $string:expr)),*$(,)?) => {
+                        $({
+                            if sticky || skip_header_ctr == 0 {
+                                if y <= area.height() {
+                                    let (_x, _y) =
+                                        grid.write_string(
+                                            &format!("{}:", $header),
+                                            &self.hdr_name_theme,
+                                            area.skip_rows(y),
+                                            None,
+                                            Some(0)
+                                        );
+                                    let (__x, mut __y) =
+                                        grid.write_string(
+                                            &$string,
+                                            &self.hdr_theme,
+                                            area.skip_rows(y + _y),
+                                            Some(_x + 1),
+                                            Some(2)
+                                        );
+                                    if __y > 0 {
+                                        if __y > 3 && !self.view_settings.expand_headers {
+                                            __y = 3;
+                                        }
+                                    }
+                                    y += _y +__y + 1;
+                                }
+                            } else {
+                                skip_header_ctr = skip_header_ctr.saturating_sub(1);
+                            }
+                            self.headers_no += 1;
+                        })+
+                    };
+                }
+        print_header!(
+            (
+                HeaderName::DATE,
+                self.view_settings
+                    .format_date_value(envelope.timestamp, envelope.date_as_str())
+            ),
+            (HeaderName::FROM, envelope.field_from_to_string()),
+            (HeaderName::TO, envelope.field_to_to_string()),
+        );
+        if envelope.other_headers().contains_key(HeaderName::CC)
+            && !envelope.other_headers()[HeaderName::CC].is_empty()
+        {
+            print_header!((HeaderName::CC, envelope.field_cc_to_string()));
+        }
+        print_header!(
+            (HeaderName::SUBJECT, envelope.subject()),
+            (
+                HeaderName::MESSAGE_ID,
+                envelope.message_id().display_brackets().to_string()
+            )
+        );
+        if self.view_settings.expand_headers {
+            if let Some(val) = envelope.in_reply_to() {
+                print_header!(
+                    (
+                        HeaderName::IN_REPLY_TO,
+                        MessageID::display_slice(val.refs(), Some(" "))
+                    ),
+                    (
+                        HeaderName::REFERENCES,
+                        MessageID::display_slice(envelope.references(), Some(" "))
+                    )
+                );
+            }
+        }
+        for hdr in &self.view_settings.show_extra_headers {
+            if let Some(val) = envelope.other_headers().get(hdr) {
+                print_header!((hdr, val));
+            }
+        }
+        if let Some(list_management::ListActions {
+            id,
+            archive,
+            post,
+            unsubscribe,
+            subscribe,
+            owner,
+            help,
+        }) = list_management::ListActions::detect(envelope)
+        {
+            let mut x = 0;
+            let actions = [
+                ("list-archive", archive.is_some()),
+                ("list-post", post.is_some()),
+                ("list-unsubscribe", unsubscribe.is_some()),
+                ("list-subscribe", subscribe.is_some()),
+                ("list-owner", owner.is_some()),
+                ("list-help", help.is_some()),
+            ];
+            if let Some(id) = id {
+                if sticky || skip_header_ctr == 0 {
+                    let (_x, _y) = grid.write_string(
+                        "List-ID: ",
+                        &self.hdr_name_theme,
+                        area.nth_row(y),
+                        None,
+                        Some(0),
+                    );
+                    if _y != 0 {
+                        x = _x;
+                    } else {
+                        x += _x;
+                    }
+                    y += _y;
+                    let (_x, _y) =
+                        grid.write_string(&id, &self.hdr_theme, area.nth_row(y), Some(x), Some(0));
+                    if _y != 0 {
+                        x = _x + 1;
+                    } else {
+                        x += _x + 1;
+                    }
+                    y += _y;
+                }
+                self.headers_no += 1;
+            }
+            if actions.iter().any(|(_, b)| *b) && sticky || skip_header_ctr == 0 {
+                {
+                    let (_x, _y) = grid.write_string(
+                        "Available actions: [ ",
+                        &self.hdr_name_theme,
+                        area.skip(0, y),
+                        Some(x),
+                        Some(0),
+                    );
+                    if _y != 0 {
+                        x = _x;
+                    } else {
+                        x += _x;
+                    }
+                    y += _y;
+                }
+                let mut actions = actions.into_iter().filter(|(_, b)| *b).peekable();
+                while let Some((action, _)) = actions.next() {
+                    let (_x, _y) = grid.write_string(
+                        action,
+                        &self.hdr_theme,
+                        area.skip(0, y),
+                        Some(x),
+                        Some(0),
+                    );
+                    if _y != 0 {
+                        x = _x;
+                    } else {
+                        x += _x;
+                    }
+                    y += _y;
+                    if actions.peek().is_some() {
+                        let (_x, _y) = grid.write_string(
+                            ", ",
+                            &self.hdr_theme,
+                            area.skip(0, y),
+                            Some(x),
+                            Some(0),
+                        );
+                        if _y != 0 {
+                            x = _x;
+                        } else {
+                            x += _x;
+                        }
+                        y += _y;
+                    }
+                }
+                y +=
+                    grid.write_string(
+                        " ]",
+                        &self.hdr_name_theme,
+                        area.skip(0, y),
+                        Some(x),
+                        Some(0),
+                    )
+                    .1 + 1;
+            }
+        }
+
+        if !self.view_settings.sticky_headers {
+            let height_p = self.pager.size().1;
+
+            let height = area.height().saturating_sub(y).saturating_sub(1);
+            if self.pager.cursor_pos() >= self.headers_no {
+                0
+            } else if (height_p > height && self.headers_cursor < self.headers_no + 1)
+                || self.headers_cursor == 0
+                || height_p < height
+            {
+                y + 1
+            } else {
+                0
+            }
+        } else {
+            y + 1
+        }
+    }
 }
 
 impl Component for EnvelopeView {
     fn draw(&mut self, grid: &mut CellBuffer, area: Area, context: &mut Context) {
-        self.view_settings.theme_default = crate::conf::theme_value(context, "theme_default");
-
-        let hdr_theme = crate::conf::theme_value(context, "mail.view.headers");
-        let hdr_name_theme = crate::conf::theme_value(context, "mail.view.headers_names");
-        let hdr_area_theme = crate::conf::theme_value(context, "mail.view.headers_area");
-
         if self.filters.is_empty() {
             let body = self.mail.body();
             if body.is_html() {
@@ -694,6 +903,12 @@ impl Component for EnvelopeView {
         }
 
         if !self.initialised {
+            self.view_settings.theme_default = crate::conf::theme_value(context, "theme_default");
+            self.view_settings.body_theme = crate::conf::theme_value(context, "mail.view.body");
+            self.hdr_theme = crate::conf::theme_value(context, "mail.view.headers");
+            self.hdr_name_theme = crate::conf::theme_value(context, "mail.view.headers_names");
+            self.hdr_area_theme = crate::conf::theme_value(context, "mail.view.headers_area");
+
             self.initialised = true;
             let mut text = if !self.filters.is_empty() {
                 let mut text = String::new();
@@ -829,7 +1044,6 @@ impl Component for EnvelopeView {
                 text.pop();
             }
             let cursor_pos = self.pager.cursor_pos();
-            self.view_settings.body_theme = crate::conf::theme_value(context, "mail.view.body");
             self.pager = Pager::from_string(
                 text,
                 context,
@@ -848,232 +1062,10 @@ impl Component for EnvelopeView {
                 context.dirty_areas.push_back(area);
                 0
             } else {
-                let envelope = &self.mail;
-                let height_p = self.pager.size().1;
-
-                grid.clear_area(area.take_rows(self.headers_no), hdr_area_theme);
-                let height = area
-                    .height()
-                    .saturating_sub(self.headers_no)
-                    .saturating_sub(1);
-
-                self.headers_no = 0;
-                let mut skip_header_ctr = self.headers_cursor;
-                let sticky = self.view_settings.sticky_headers || height_p < height;
-                let mut y = 0;
-                macro_rules! print_header {
-                    ($(($header:path, $string:expr)),*$(,)?) => {
-                        $({
-                            if sticky || skip_header_ctr == 0 {
-                                if y <= area.height() {
-                                    grid.clear_area(
-                                        area.skip_rows(y).take_rows(1),
-                                        hdr_area_theme,
-                                    );
-                                    let (_x, _y) =
-                                        grid.write_string(
-                                            &format!("{}:", $header),
-                                            &hdr_name_theme,
-                                            area.skip_rows(y),
-                                            None,
-                                            Some(0)
-                                        );
-                                    let (__x, mut __y) =
-                                        grid.write_string(
-                                            &$string,
-                                            &hdr_theme,
-                                            area.skip_rows(y + _y),
-                                            Some(_x + 1),
-                                            Some(2)
-                                        );
-                                    grid.clear_area(
-                                        area.skip_rows(y + _y + __y).skip_cols(_x + 1 + __x).take_rows(1),
-                                        hdr_area_theme,
-                                    );
-                                    if __y > 0 {
-                                        if __y > 3 && !self.view_settings.expand_headers {
-                                            __y = 3;
-                                        }
-                                        grid.clear_area(
-                                            area.skip_rows(y + _y + 1).take_rows(__y).take_cols(2),
-                                            hdr_area_theme,
-                                        );
-                                    }
-                                    y += _y +__y + 1;
-                                }
-                            } else {
-                                skip_header_ctr = skip_header_ctr.saturating_sub(1);
-                            }
-                            self.headers_no += 1;
-                        })+
-                    };
-                }
-                print_header!(
-                    (
-                        HeaderName::DATE,
-                        self.view_settings
-                            .format_date_value(envelope.timestamp, envelope.date_as_str())
-                    ),
-                    (HeaderName::FROM, envelope.field_from_to_string()),
-                    (HeaderName::TO, envelope.field_to_to_string()),
-                );
-                if envelope.other_headers().contains_key(HeaderName::CC)
-                    && !envelope.other_headers()[HeaderName::CC].is_empty()
-                {
-                    print_header!((HeaderName::CC, envelope.field_cc_to_string()));
-                }
-                print_header!(
-                    (HeaderName::SUBJECT, envelope.subject()),
-                    (
-                        HeaderName::MESSAGE_ID,
-                        envelope.message_id().display_brackets().to_string()
-                    )
-                );
-                if self.view_settings.expand_headers {
-                    if let Some(val) = envelope.in_reply_to() {
-                        print_header!(
-                            (
-                                HeaderName::IN_REPLY_TO,
-                                MessageID::display_slice(val.refs(), Some(" "))
-                            ),
-                            (
-                                HeaderName::REFERENCES,
-                                MessageID::display_slice(envelope.references(), Some(" "))
-                            )
-                        );
-                    }
-                }
-                for hdr in &self.view_settings.show_extra_headers {
-                    if let Some(val) = envelope.other_headers().get(hdr) {
-                        print_header!((hdr, val));
-                    }
-                }
-                if let Some(list_management::ListActions {
-                    id,
-                    archive,
-                    post,
-                    unsubscribe,
-                    subscribe,
-                    owner,
-                    help,
-                }) = list_management::ListActions::detect(envelope)
-                {
-                    let mut x = 0;
-                    let actions = [
-                        ("list-archive", archive.is_some()),
-                        ("list-post", post.is_some()),
-                        ("list-unsubscribe", unsubscribe.is_some()),
-                        ("list-subscribe", subscribe.is_some()),
-                        ("list-owner", owner.is_some()),
-                        ("list-help", help.is_some()),
-                    ];
-                    if let Some(id) = id {
-                        if sticky || skip_header_ctr == 0 {
-                            grid.clear_area(area.nth_row(y), hdr_area_theme);
-                            let (_x, _y) = grid.write_string(
-                                "List-ID: ",
-                                &hdr_name_theme,
-                                area.nth_row(y),
-                                None,
-                                Some(0),
-                            );
-                            if _y != 0 {
-                                x = _x;
-                            } else {
-                                x += _x;
-                            }
-                            y += _y;
-                            let (_x, _y) = grid.write_string(
-                                &id,
-                                &hdr_theme,
-                                area.nth_row(y),
-                                Some(x),
-                                Some(0),
-                            );
-                            if _y != 0 {
-                                x = _x + 1;
-                            } else {
-                                x += _x + 1;
-                            }
-                            y += _y;
-                        }
-                        self.headers_no += 1;
-                    }
-                    if actions.iter().any(|(_, b)| *b) && sticky || skip_header_ctr == 0 {
-                        grid.clear_area(area.nth_row(y), hdr_area_theme);
-                        {
-                            let (_x, _y) = grid.write_string(
-                                "Available actions: [ ",
-                                &hdr_name_theme,
-                                area.skip(0, y),
-                                Some(x),
-                                Some(0),
-                            );
-                            if _y != 0 {
-                                x = _x;
-                            } else {
-                                x += _x;
-                            }
-                            y += _y;
-                        }
-                        let mut actions = actions.into_iter().filter(|(_, b)| *b).peekable();
-                        while let Some((action, _)) = actions.next() {
-                            let (_x, _y) = grid.write_string(
-                                action,
-                                &hdr_theme,
-                                area.skip(0, y),
-                                Some(x),
-                                Some(0),
-                            );
-                            if _y != 0 {
-                                x = _x;
-                            } else {
-                                x += _x;
-                            }
-                            y += _y;
-                            if actions.peek().is_some() {
-                                let (_x, _y) = grid.write_string(
-                                    ", ",
-                                    &hdr_theme,
-                                    area.skip(0, y),
-                                    Some(x),
-                                    Some(0),
-                                );
-                                if _y != 0 {
-                                    x = _x;
-                                } else {
-                                    x += _x;
-                                }
-                                y += _y;
-                            }
-                        }
-                        y += grid
-                            .write_string(" ]", &hdr_name_theme, area.skip(0, y), Some(x), Some(0))
-                            .1
-                            + 1;
-                    }
-                }
-
-                self.force_draw_headers = false;
-                grid.clear_area(area.skip_rows(y), self.view_settings.theme_default);
-                context.dirty_areas.push_back(area.take_rows(y + 3));
-                if !self.view_settings.sticky_headers {
-                    let height_p = self.pager.size().1;
-
-                    let height = area.height().saturating_sub(y).saturating_sub(1);
-                    if self.pager.cursor_pos() >= self.headers_no {
-                        0
-                    } else if (height_p > height && self.headers_cursor < self.headers_no + 1)
-                        || self.headers_cursor == 0
-                        || height_p < height
-                    {
-                        y + 1
-                    } else {
-                        0
-                    }
-                } else {
-                    y + 1
-                }
+                let height = self.draw_headers(grid, area, context);
+                grid.clear_area(area.take_rows(height), self.hdr_area_theme);
+                context.dirty_areas.push_back(area.take_rows(height + 3));
+                self.draw_headers(grid, area, context)
             }
         };
         if let Some(s) = self.subview.as_mut() {
@@ -1352,6 +1344,16 @@ impl Component for EnvelopeView {
         }
 
         match *event {
+            UIEvent::ConfigReload { old_settings: _ } => {
+                self.view_settings.theme_default =
+                    crate::conf::theme_value(context, "theme_default");
+                self.view_settings.body_theme = crate::conf::theme_value(context, "mail.view.body");
+                self.hdr_theme = crate::conf::theme_value(context, "mail.view.headers");
+                self.hdr_name_theme = crate::conf::theme_value(context, "mail.view.headers_names");
+                self.hdr_area_theme = crate::conf::theme_value(context, "mail.view.headers_area");
+
+                self.set_dirty(true);
+            }
             UIEvent::Resize | UIEvent::VisibilityChange(true) => {
                 self.set_dirty(true);
             }
