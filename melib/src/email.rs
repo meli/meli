@@ -189,7 +189,13 @@ impl Deref for Mail {
 }
 
 impl Mail {
-    pub fn new(bytes: Vec<u8>, flags: Option<Flag>) -> Result<Self> {
+    pub fn new(mut bytes: Vec<u8>, flags: Option<Flag>) -> Result<Self> {
+        if bytes.starts_with(b"From ") {
+            // Attempt to recover if message includes the mbox From label as first line
+            if let Some(offset) = bytes.find(b"\n") {
+                bytes.drain(..=offset);
+            }
+        }
         Ok(Self {
             envelope: Envelope::from_bytes(&bytes, flags)?,
             bytes,
