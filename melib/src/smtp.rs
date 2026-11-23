@@ -1142,7 +1142,12 @@ async fn read_lines<'r>(
         match _self.read(&mut buf).await {
             Ok(0) => break,
             Ok(b) => {
-                ret.push_str(unsafe { std::str::from_utf8_unchecked(&buf[0..b]) });
+                ret.push_str(std::str::from_utf8(&buf[0..b]).map_err(|err| {
+                    format!(
+                        "Invalid SMTP reply {:?}: {err}",
+                        String::from_utf8_lossy(&buf[0..b])
+                    )
+                })?);
             }
             Err(err) => {
                 return Err(Error::from(err));

@@ -49,11 +49,6 @@ use crate::{
     utils::{html_escape::HtmlEntity, percent_encoding::percent_decode},
 };
 
-macro_rules! to_str {
-    ($l:expr) => {{
-        unsafe { std::str::from_utf8_unchecked($l) }
-    }};
-}
 pub struct ParsingError<I> {
     pub input: I,
     pub error: Cow<'static, str>,
@@ -68,7 +63,7 @@ impl<I: PartialEq> PartialEq for ParsingError<I> {
 impl std::fmt::Debug for ParsingError<&'_ [u8]> {
     fn fmt(&self, fmt: &mut std::fmt::Formatter) -> std::fmt::Result {
         fmt.debug_struct(stringify!(ParsingError))
-            .field("input", &to_str!(self.input))
+            .field("input", &String::from_utf8_lossy(self.input))
             .field("error", &self.error)
             .finish()
     }
@@ -930,7 +925,7 @@ pub mod generic {
         if !input.is_empty() {
             Err(Error::from(format!(
                 "unstructured(): unmatched input: {} while result is {}",
-                to_str!(input),
+                String::from_utf8_lossy(input),
                 ret_s
             )))
         } else {
@@ -2444,7 +2439,11 @@ pub mod address {
             input,
             Address::new(
                 None::<&str>,
-                format!("{}@{}", to_str!(&local_part), to_str!(&domain)),
+                format!(
+                    "{}@{}",
+                    String::from_utf8_lossy(&local_part),
+                    String::from_utf8_lossy(&domain)
+                ),
             ),
         ))
     }
@@ -2479,7 +2478,7 @@ pub mod address {
         Ok((
             input,
             Address::new(
-                display_name.map(|v| to_str!(&v).to_string()),
+                display_name.map(|v| String::from_utf8_lossy(&v).into_owned()),
                 angle_addr.get_email(),
             ),
         ))
@@ -2527,7 +2526,7 @@ pub mod address {
         Ok((
             input,
             Address::new_group(
-                to_str!(&display_name).to_string(),
+                String::from_utf8_lossy(&display_name).into_owned(),
                 group_list.unwrap_or_default(),
             ),
         ))

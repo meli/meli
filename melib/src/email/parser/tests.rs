@@ -35,7 +35,7 @@ use crate::email::{
 
 macro_rules! to_str {
     ($l:expr) => {{
-        unsafe { std::str::from_utf8_unchecked($l) }
+        std::str::from_utf8($l).unwrap()
     }};
 }
 

@@ -183,29 +183,26 @@ pub mod impls {
                 {
                     if entry.path().is_dir() && !entry.path().as_os_str().as_bytes().ends_with(b"/")
                     {
-                        let mut s = unsafe {
-                            String::from_utf8_unchecked(
-                                entry
-                                    .path()
-                                    .as_os_str()
-                                    .ext_trim_prefix(prefix.as_os_str())
-                                    .as_bytes()[_match.as_bytes().len()..]
-                                    .to_vec(),
-                            )
-                        };
-                        s.push('/');
+                        if let Ok(mut s) = String::from_utf8(
+                            entry
+                                .path()
+                                .as_os_str()
+                                .ext_trim_prefix(prefix.as_os_str())
+                                .as_bytes()[_match.as_bytes().len()..]
+                                .to_vec(),
+                        ) {
+                            s.push('/');
+                            entries.push(s);
+                        }
+                    } else if let Ok(s) = String::from_utf8(
+                        entry
+                            .path()
+                            .as_os_str()
+                            .ext_trim_prefix(prefix.as_os_str())
+                            .as_bytes()[_match.as_bytes().len()..]
+                            .to_vec(),
+                    ) {
                         entries.push(s);
-                    } else {
-                        entries.push(unsafe {
-                            String::from_utf8_unchecked(
-                                entry
-                                    .path()
-                                    .as_os_str()
-                                    .ext_trim_prefix(prefix.as_os_str())
-                                    .as_bytes()[_match.as_bytes().len()..]
-                                    .to_vec(),
-                            )
-                        });
                     }
                 }
             }

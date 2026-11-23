@@ -317,7 +317,12 @@ impl NntpStream {
             match self.stream.read(&mut buf).await {
                 Ok(0) => break,
                 Ok(b) => {
-                    ret.push_str(unsafe { std::str::from_utf8_unchecked(&buf[0..b]) });
+                    ret.push_str(std::str::from_utf8(&buf[0..b]).map_err(|err| {
+                        format!(
+                            "Invalid NNTP reply {:?}: {err}",
+                            String::from_utf8_lossy(&buf[0..b])
+                        )
+                    })?);
                     if ret.len() > 4 {
                         if ret.starts_with("205 ") {
                             return Err(Error::new(format!("Disconnected: {ret}")));
