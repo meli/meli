@@ -891,6 +891,7 @@ impl Component for StatusBar {
 struct HelpView {
     content: Screen<Virtual>,
     cursor: (usize, usize),
+    movement: Option<PageMovement>,
     curr_views: ShortcutMaps,
     search: Option<SearchPattern>,
 }
@@ -932,6 +933,7 @@ impl Tabbed {
                     .map(|c| c.shortcuts(context))
                     .unwrap_or_default(),
                 cursor: (0, 0),
+                movement: None,
                 search: None,
             },
             theme_default,
@@ -1231,6 +1233,35 @@ impl Component for Tabbed {
                     }
                 }
             }
+            if let Some(mvm) = self.help_view.movement.take() {
+                match mvm {
+                    PageMovement::Up(amount) => {
+                        self.help_view.cursor.1 = self.help_view.cursor.1.saturating_sub(amount);
+                    }
+                    PageMovement::Right(amount) => {
+                        self.help_view.cursor.0 += amount;
+                    }
+                    PageMovement::Left(amount) => {
+                        self.help_view.cursor.0 = self.help_view.cursor.0.saturating_sub(amount);
+                    }
+                    PageMovement::Down(amount) => {
+                        self.help_view.cursor.1 += amount;
+                    }
+                    PageMovement::PageUp(amount) => {
+                        self.help_view.cursor.1 =
+                            self.help_view.cursor.1.saturating_sub(amount * rows);
+                    }
+                    PageMovement::PageDown(amount) => {
+                        self.help_view.cursor.1 += amount * rows;
+                    }
+                    PageMovement::Home => {
+                        self.help_view.cursor.1 = 0;
+                    }
+                    PageMovement::End => {
+                        self.help_view.cursor.1 = height;
+                    }
+                }
+            }
             /* trim cursor if it's bigger than the help screen */
             self.help_view.cursor = (
                 std::cmp::min((width).saturating_sub(cols), self.help_view.cursor.0),
@@ -1505,6 +1536,18 @@ impl Component for Tabbed {
                     }
                     _ if shortcut!(key == shortcuts[Shortcuts::GENERAL]["scroll_right"]) => {
                         self.help_view.cursor.0 += 1;
+                    }
+                    _ if shortcut!(key == shortcuts[Shortcuts::GENERAL]["next_page"]) => {
+                        self.help_view.movement = Some(PageMovement::PageDown(1));
+                    }
+                    _ if shortcut!(key == shortcuts[Shortcuts::GENERAL]["prev_page"]) => {
+                        self.help_view.movement = Some(PageMovement::PageUp(1));
+                    }
+                    _ if shortcut!(key == shortcuts[Shortcuts::GENERAL]["home_page"]) => {
+                        self.help_view.movement = Some(PageMovement::Home);
+                    }
+                    _ if shortcut!(key == shortcuts[Shortcuts::GENERAL]["end_page"]) => {
+                        self.help_view.movement = Some(PageMovement::End);
                     }
                     _ => {
                         /* ignore, don't pass to components below the shortcut panel */
