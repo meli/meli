@@ -20,7 +20,6 @@
  */
 
 //! UI components to display tabular lists.
-use std::mem::MaybeUninit;
 
 use crate::{
     conf::themes::ThemeAttribute,
@@ -144,29 +143,19 @@ pub struct DataColumns<const N: usize> {
     pub segment_tree: Box<[SegmentTree; N]>,
 }
 
-// Workaround because Default derive doesn't work for const generic array
-// lengths yet.
 impl<const N: usize> DataColumns<N> {
     pub fn new(theme_default: ThemeAttribute) -> Self {
-        fn init_array<T, const N: usize>(cl: impl Fn() -> T) -> [T; N] {
-            // https://doc.rust-lang.org/std/mem/union.MaybeUninit.html#initializing-an-array-element-by-element
-            let mut data: [MaybeUninit<T>; N] = unsafe { MaybeUninit::uninit().assume_init() };
-            for elem in &mut data[..] {
-                elem.write(cl());
-            }
-            let ptr = std::ptr::addr_of!(data);
-            unsafe { (ptr as *const [T; N]).read() }
-        }
-
         Self {
             cursor_config: TableCursorConfig::new(theme_default),
             theme_config: TableThemeConfig::new(theme_default),
-            columns: Box::new(init_array(|| Screen::init(Virtual, theme_default))),
+            columns: Box::new(std::array::from_fn(|_| {
+                Screen::init(Virtual, theme_default)
+            })),
             widths: [0_usize; N],
             elasticities: [ColumnElasticity::default(); N],
             x_offset: 0,
             width_accum: 0,
-            segment_tree: Box::new(init_array(SegmentTree::default)),
+            segment_tree: Box::new(std::array::from_fn(|_| SegmentTree::default())),
         }
     }
 

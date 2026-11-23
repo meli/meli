@@ -683,5 +683,6 @@ impl<'m> Ask<'m> {
 
 /// Returns `true` if standard output corresponds to an interactive TTY session.
 pub fn is_tty() -> bool {
-    unsafe { libc::isatty(libc::STDOUT_FILENO) == 1 }
+    use std::io::IsTerminal as _;
+    std::io::stdout().is_terminal()
 }

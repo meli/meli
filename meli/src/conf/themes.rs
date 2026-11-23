@@ -2128,9 +2128,9 @@ pub fn is_cyclic(theme: &Theme) -> std::result::Result<(), String> {
                                 (Course::ColorAliasUnderline, ColorField::LikeSelf) => {
                                     Course::Underline
                                 }
-                                (_, ColorField::LikeSelf) => unsafe {
-                                    std::hint::unreachable_unchecked()
-                                },
+                                (_, ColorField::LikeSelf) => {
+                                    unreachable!()
+                                }
                                 (_, ColorField::Fg) => Course::Fg,
                                 (_, ColorField::Bg) => Course::Bg,
                                 (_, ColorField::Underline) => Course::Underline,

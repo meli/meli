@@ -181,12 +181,15 @@ impl ManPages {
         } else {
             self.text_gz()
         });
-        let mut v = String::with_capacity(
-            str::parse::<usize>(unsafe {
-                std::str::from_utf8_unchecked(gz.header().unwrap().comment().unwrap())
+        let mut v = gz
+            .header()
+            .and_then(|hdr| hdr.comment())
+            .and_then(|size| {
+                Some(String::with_capacity(
+                    str::parse::<usize>(std::str::from_utf8(size).ok()?).ok()?,
+                ))
             })
-            .unwrap_or_else(|_| panic!("{self:?} was not compressed with size comment header")),
-        );
+            .ok_or_else(|| format!("{self:?} was not compressed with size comment header"))?;
         gz.read_to_string(&mut v)?;
 
         Ok(v)

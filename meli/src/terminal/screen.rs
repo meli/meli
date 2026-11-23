@@ -163,11 +163,18 @@ impl Tty {
             x: c_ushort,
             y: c_ushort,
         }
-        let mut size: TerminalSize = unsafe { std::mem::zeroed() };
+        let mut size: TerminalSize = TerminalSize {
+            row: 0,
+            col: 0,
+            x: 0,
+            y: 0,
+        };
+        // SAFETY: `size` is correctly sized for this ioctl
         let ret = unsafe { ioctl(STDOUT_FILENO, TIOCGWINSZ, &raw mut size) };
         if ret == -1 {
             return Err(std::io::Error::last_os_error().into());
         }
+        #[allow(clippy::unnecessary_cast)]
         Ok((size.col as u16, size.row as u16))
     }
 }

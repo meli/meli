@@ -87,23 +87,23 @@ impl<'a> From<(&'a State, u8)> for EscCode<'a> {
 impl std::fmt::Display for EscCode<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         use State::*;
-        macro_rules! unsafestr {
+        macro_rules! to_str {
             ($buf:ident) => {
-                unsafe { std::str::from_utf8_unchecked($buf) }
+                String::from_utf8_lossy($buf)
             };
         }
         match self {
             EscCode(G0, b'B') => write!(f, "ESC(B\t\tG0 USASCII charset set"),
             EscCode(G0, c) => write!(f, "ESC({}\t\tG0 charset set", *c as char),
             EscCode(Osc1([ref buf]), ref c) => {
-                write!(f, "ESC]{}{}\t\tOSC", unsafestr!(buf), *c as char)
+                write!(f, "ESC]{}{}\t\tOSC", to_str!(buf), *c as char)
             }
             EscCode(Osc2([ref buf1, ref buf2]), c)
             | EscCode(Osc2WaitingForSt([ref buf1, ref buf2]), c) => write!(
                 f,
                 "ESC]{};{}{}\t\tOSC [UNKNOWN]",
-                unsafestr!(buf1),
-                unsafestr!(buf2),
+                to_str!(buf1),
+                to_str!(buf2),
                 *c as char
             ),
             EscCode(ExpectingControlChar, b'D') => write!(f, "ESC D Linefeed"),
@@ -126,18 +126,18 @@ impl std::fmt::Display for EscCode<'_> {
             EscCode(Csi1([ref buf]), b'L') => write!(
                 f,
                 "ESC[{}L\t\tCSI Insert {} blank lines",
-                unsafestr!(buf),
-                unsafestr!(buf)
+                to_str!(buf),
+                to_str!(buf)
             ),
             EscCode(Csi1([ref buf]), b'm') => write!(
                 f,
                 "ESC[{}m\t\tCSI Character Attributes | Set fg, bg color",
-                unsafestr!(buf)
+                to_str!(buf)
             ),
             EscCode(Csi1([ref buf]), b'n') => write!(
                 f,
                 "ESC[{}n\t\tCSI Device Status Report (DSR)| Report Cursor Position",
-                unsafestr!(buf)
+                to_str!(buf)
             ),
             EscCode(Csi1([ref buf]), b't') if buf.as_ref() == b"18" => write!(
                 f,
@@ -146,97 +146,97 @@ impl std::fmt::Display for EscCode<'_> {
             EscCode(Csi1([ref buf]), b't') => write!(
                 f,
                 "ESC[{buf}t\t\tWindow manipulation, skipped",
-                buf = unsafestr!(buf)
+                buf = to_str!(buf)
             ),
             EscCode(Csi1([ref buf]), b'B') => write!(
                 f,
                 "ESC[{buf}B\t\tCSI Cursor Down {buf} Times",
-                buf = unsafestr!(buf)
+                buf = to_str!(buf)
             ),
             EscCode(Csi1([ref buf]), b'C') => write!(
                 f,
                 "ESC[{buf}C\t\tCSI Cursor Forward {buf} Times",
-                buf = unsafestr!(buf)
+                buf = to_str!(buf)
             ),
             EscCode(Csi1([ref buf]), b'D') => write!(
                 f,
                 "ESC[{buf}D\t\tCSI Cursor Backward {buf} Times",
-                buf = unsafestr!(buf)
+                buf = to_str!(buf)
             ),
             EscCode(Csi1([ref buf]), b'E') => write!(
                 f,
                 "ESC[{buf}E\t\tCSI Cursor Next Line {buf} Times",
-                buf = unsafestr!(buf)
+                buf = to_str!(buf)
             ),
             EscCode(Csi1([ref buf]), b'F') => write!(
                 f,
                 "ESC[{buf}F\t\tCSI Cursor Preceding Line {buf} Times",
-                buf = unsafestr!(buf)
+                buf = to_str!(buf)
             ),
             EscCode(Csi1([ref buf]), b'G') => write!(
                 f,
                 "ESC[{buf}G\t\tCursor Character Absolute  [column={buf}] (default = [row,1])",
-                buf = unsafestr!(buf)
+                buf = to_str!(buf)
             ),
             EscCode(Csi1([ref buf]), b'M') => write!(
                 f,
                 "ESC[{buf}M\t\tDelete P s Lines(s) (default = 1) (DCH).  ",
-                buf = unsafestr!(buf)
+                buf = to_str!(buf)
             ),
             EscCode(Csi1([ref buf]), b'P') => write!(
                 f,
                 "ESC[{buf}P\t\tDelete P s Character(s) (default = 1) (DCH).  ",
-                buf = unsafestr!(buf)
+                buf = to_str!(buf)
             ),
             EscCode(Csi1([ref buf]), b'S') => write!(
                 f,
                 "ESC[{buf}S\t\tCSI P s S Scroll up P s lines (default = 1) (SU), VT420, EC",
-                buf = unsafestr!(buf)
+                buf = to_str!(buf)
             ),
             EscCode(Csi1([ref buf]), b'J') => {
-                write!(f, "Erase in display {buf}", buf = unsafestr!(buf))
+                write!(f, "Erase in display {buf}", buf = to_str!(buf))
             }
             EscCode(Csi1([ref buf]), c) => {
-                write!(f, "ESC[{}{}\t\tCSI [UNKNOWN]", unsafestr!(buf), *c as char)
+                write!(f, "ESC[{}{}\t\tCSI [UNKNOWN]", to_str!(buf), *c as char)
             }
             EscCode(Csi2([ref buf1, ref buf2]), b'r') => write!(
                 f,
                 "ESC[{};{}r\t\tCSI Set Scrolling Region [top;bottom] (default = full size of \
                  window) (DECSTBM), VT100.",
-                unsafestr!(buf1),
-                unsafestr!(buf2),
+                to_str!(buf1),
+                to_str!(buf2),
             ),
             EscCode(Csi2([ref buf1, ref buf2]), c) => write!(
                 f,
                 "ESC[{};{}{}\t\tCSI",
-                unsafestr!(buf1),
-                unsafestr!(buf2),
+                to_str!(buf1),
+                to_str!(buf2),
                 *c as char
             ),
             EscCode(Csi3([ref buf1, ref buf2, ref buf3]), b'm') => write!(
                 f,
                 "ESC[{};{};{}m\t\tCSI Character Attributes | Set fg, bg color",
-                unsafestr!(buf1),
-                unsafestr!(buf2),
-                unsafestr!(buf3),
+                to_str!(buf1),
+                to_str!(buf2),
+                to_str!(buf3),
             ),
             EscCode(Csi3([ref buf1, ref buf2, ref buf3]), c) => write!(
                 f,
                 "ESC[{};{};{}{}\t\tCSI [UNKNOWN]",
-                unsafestr!(buf1),
-                unsafestr!(buf2),
-                unsafestr!(buf3),
+                to_str!(buf1),
+                to_str!(buf2),
+                to_str!(buf3),
                 *c as char
             ),
             EscCode(CsiQ(ref buf), b's') => write!(
                 f,
                 "ESC[?{}r\t\tCSI Save DEC Private Mode Values",
-                unsafestr!(buf)
+                to_str!(buf)
             ),
             EscCode(CsiQ(ref buf), b'r') => write!(
                 f,
                 "ESC[?{}r\t\tCSI Restore DEC Private Mode Values",
-                unsafestr!(buf)
+                to_str!(buf)
             ),
             EscCode(CsiQ(ref buf), b'h') if buf.as_ref() == b"25" => write!(
                 f,
@@ -249,7 +249,7 @@ impl std::fmt::Display for EscCode<'_> {
             EscCode(CsiQ(ref buf), b'h') => write!(
                 f,
                 "ESC[?{}h\t\tCSI DEC Private Mode Set (DECSET). [UNKNOWN]",
-                unsafestr!(buf)
+                to_str!(buf)
             ),
             EscCode(CsiQ(ref buf), b'l') if buf.as_ref() == b"12" => write!(
                 f,
@@ -260,7 +260,7 @@ impl std::fmt::Display for EscCode<'_> {
                 "ESC[?25l\t\tCSI DEC Private Mode Set (DECSET) hide cursor",
             ),
             EscCode(CsiQ(ref buf), c) => {
-                write!(f, "ESC[?{}{}\t\tCSI [UNKNOWN]", unsafestr!(buf), *c as char)
+                write!(f, "ESC[?{}{}\t\tCSI [UNKNOWN]", to_str!(buf), *c as char)
             }
             EscCode(Normal, c) => {
                 write!(f, "{} as char: {} Normal", c, *c as char)

@@ -1473,35 +1473,25 @@ impl Component for Tabbed {
             }
             UIEvent::Input(ref key)
                 if shortcut!(key == shortcuts[Shortcuts::GENERAL]["next_search_result"])
-                    && self.show_shortcuts
-                    && self.help_view.search.is_some() =>
+                    && self.show_shortcuts =>
             {
-                if let Some(ref mut search) = self.help_view.search {
+                if let Some(search) = &mut self.help_view.search {
                     search.movement = Some(SearchMovement::Next);
                     search.cursor += 1;
-                } else {
-                    unsafe {
-                        std::hint::unreachable_unchecked();
-                    }
+                    self.dirty = true;
+                    return true;
                 }
-                self.dirty = true;
-                return true;
             }
             UIEvent::Input(ref key)
                 if shortcut!(key == shortcuts[Shortcuts::GENERAL]["previous_search_result"])
-                    && self.show_shortcuts
-                    && self.help_view.search.is_some() =>
+                    && self.show_shortcuts =>
             {
-                if let Some(ref mut search) = self.help_view.search {
+                if let Some(search) = &mut self.help_view.search {
                     search.movement = Some(SearchMovement::Previous);
                     search.cursor = search.cursor.saturating_sub(1);
-                } else {
-                    unsafe {
-                        std::hint::unreachable_unchecked();
-                    }
+                    self.dirty = true;
+                    return true;
                 }
-                self.dirty = true;
-                return true;
             }
             UIEvent::Input(Key::Esc) if self.show_shortcuts && self.help_view.search.is_some() => {
                 self.help_view.search = None;
