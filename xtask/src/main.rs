@@ -19,11 +19,13 @@
 // along with meli. If not, see <http://www.gnu.org/licenses/>.
 //
 // SPDX-License-Identifier: EUPL-1.2 OR GPL-3.0-or-later
-#![allow(clippy::print_stderr)]
-#![allow(clippy::print_stdout)]
+
+#![allow(clippy::print_stderr, clippy::print_stdout)]
+
 use std::error::Error;
 
 mod config_macros;
+mod unicode;
 
 fn main() {
     if let Err(err) = run_app() {
@@ -45,6 +47,7 @@ fn confoverrides() -> Result<(), Box<dyn Error>> {
 fn run_app() -> Result<(), Box<dyn Error>> {
     let task = std::env::args().nth(1);
     match task.as_deref() {
+        Some("ucd-tables") => unicode::ucd_tables()?,
         Some("confoverrides") => confoverrides()?,
         _ => print_help(),
     }
@@ -55,6 +58,7 @@ fn print_help() {
     eprintln!(
         "Tasks:
 
-confoverrides            rebuild meli/src/conf/overrides.rs",
+confoverrides            rebuild meli/src/conf/overrides.rs
+ucd-tables               generate unicode tables",
     )
 }

@@ -1,96 +1,82 @@
-/*
- * meli - melib crate.
- *
- * Copyright 2017-2020 Manos Pitsidianakis
- *
- * This file is part of meli.
- *
- * meli is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
- *
- * meli is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with meli. If not, see <http://www.gnu.org/licenses/>.
- */
+//
+// meli
+//
+// Copyright 2026 - Manos Pitsidianakis
+//
+// This file is part of meli.
+//
+// meli is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// meli is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with meli. If not, see <http://www.gnu.org/licenses/>.
+//
+// SPDX-License-Identifier: EUPL-1.2 OR GPL-3.0-or-later
 
-#![expect(clippy::needless_range_loop)]
+#![allow(unreachable_pub, clippy::needless_range_loop)]
 
-include!("src/text/types.rs");
+use std::error::Error;
 
-use std::{
-    fs::File,
-    io::prelude::*,
-    path::Path,
-    process::{Command, Stdio},
-};
+#[allow(dead_code)]
+#[path = "../../melib/src/text/types.rs"]
+mod line_break_classes;
 
-const MOD_PATH: &str = "src/text/tables.rs";
+pub fn ucd_tables() -> Result<(), Box<dyn Error>> {
+    use std::process::{Command, Stdio};
 
-#[derive(Debug)]
-struct Ucd {
-    line_break_table: String,
-    unicode_data: String,
-    east_asian_width: String,
-    emoji_data: String,
-}
+    use line_break_classes::LineBreakClass;
 
-impl Ucd {
-    fn get(version: &str) -> Result<Self, std::io::Error> {
-        // [ref:TODO]: handle errors (404 etc)
-        macro_rules! curl {
-            ($url:expr) => {{
-                String::from_utf8(
-                    Command::new("curl")
-                        .args(["-o", "-", &$url])
-                        .stdout(Stdio::piped())
-                        .stdin(Stdio::null())
-                        .stderr(Stdio::inherit())
-                        .output()?
-                        .stdout,
-                )
-                .unwrap()
-            }};
+    #[derive(Debug)]
+    struct Ucd {
+        line_break_table: String,
+        unicode_data: String,
+        east_asian_width: String,
+        emoji_data: String,
+    }
+
+    impl Ucd {
+        fn get(version: &str) -> Result<Self, std::io::Error> {
+            // [ref:TODO]: handle errors (404 etc)
+            macro_rules! curl {
+                ($url:expr) => {{
+                    String::from_utf8(
+                        Command::new("curl")
+                            .args(["-o", "-", &$url])
+                            .stdout(Stdio::piped())
+                            .stdin(Stdio::null())
+                            .stderr(Stdio::inherit())
+                            .output()?
+                            .stdout,
+                    )
+                    .unwrap()
+                }};
+            }
+
+            Ok(Self {
+                line_break_table: curl!(format!(
+                    "http://www.unicode.org/Public/{version}/ucd/LineBreak.txt"
+                )),
+                unicode_data: curl!(format!(
+                    "http://www.unicode.org/Public/{version}/ucd/UnicodeData.txt"
+                )),
+                east_asian_width: curl!(format!(
+                    "http://www.unicode.org/Public/{version}/ucd/EastAsianWidth.txt"
+                )),
+                emoji_data: curl!(format!(
+                    "http://www.unicode.org/Public/{version}/ucd/emoji/emoji-data.txt"
+                )),
+            })
         }
-
-        Ok(Self {
-            line_break_table: curl!(format!(
-                "http://www.unicode.org/Public/{version}/ucd/LineBreak.txt"
-            )),
-            unicode_data: curl!(format!(
-                "http://www.unicode.org/Public/{version}/ucd/UnicodeData.txt"
-            )),
-            east_asian_width: curl!(format!(
-                "http://www.unicode.org/Public/{version}/ucd/EastAsianWidth.txt"
-            )),
-            emoji_data: curl!(format!(
-                "http://www.unicode.org/Public/{version}/ucd/emoji/emoji-data.txt"
-            )),
-        })
     }
-}
-
-#[expect(clippy::print_stderr)]
-fn main() -> Result<(), std::io::Error> {
     let version: String = std::env::var("UNICODE_VERSION").unwrap_or_else(|_| "16.0.0".into());
-    println!("cargo:rerun-if-env-changed=UNICODE_REGENERATE_TABLES");
-    println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed={MOD_PATH}");
-
     eprintln!("Fetching unicode data tables for unicode version {version:?}");
-    let mod_path = Path::new(MOD_PATH);
-    if mod_path.exists() {
-        eprintln!(
-            "{} already exists, delete it if you want to replace it.",
-            mod_path.display()
-        );
-        return Ok(());
-    }
     let ucd = Ucd::get(&version).unwrap();
     let mut line_break_table: Vec<(u32, u32, LineBreakClass)> = Vec::with_capacity(3800);
     for line in ucd.line_break_table.lines() {
@@ -101,8 +87,7 @@ fn main() -> Result<(), std::io::Error> {
         fields[0] = fields[0].trim();
         fields[1] = fields[1].trim();
 
-        /* LineBreak.txt list is ascii encoded so we can assume each char takes one
-         * byte: */
+        // LineBreak.txt list is ascii encoded so we can assume each char takes one byte:
 
         let mut codepoint_iter = fields[0].split("..");
 
@@ -160,11 +145,11 @@ fn main() -> Result<(), std::io::Error> {
     set_eaw_widths(&mut codepoints, &ucd.east_asian_width);
     set_emoji_widths(&mut codepoints, &ucd.emoji_data);
     set_hardcoded_ranges(&mut codepoints);
+
     fn hexrange_to_range(hexrange: &str) -> std::ops::Range<usize> {
-        /* Given a string like 1F300..1F320 representing an inclusive range,
-        return the range of codepoints.
-        If the string is like 1F321, return a range of just that element.
-        */
+        // Given a string like 1F300..1F320 representing an inclusive range, return the range of
+        // codepoints.
+        // If the string is like 1F321, return a range of just that element.
         let hexrange = hexrange.trim();
         let fields = hexrange
             .split("..")
@@ -341,9 +326,9 @@ fn main() -> Result<(), std::io::Error> {
         }
     }
 
-    let mut file = File::create(mod_path)?;
-    file.write_all(
-        br#"//
+    print!(
+        r#"// @generated
+//
 // meli
 //
 // Copyright 2017- Manos Pitsidianakis <manos@pitsidianak.is>
@@ -366,24 +351,20 @@ fn main() -> Result<(), std::io::Error> {
 // SPDX-License-Identifier: EUPL-1.2 OR GPL-3.0-or-later
 
 "#,
-    )
-    .unwrap();
-    file.write_all(format!("//! Generated for Unicode version {version}").as_bytes())
-        .unwrap();
-    file.write_all(
-        br#"
+    );
+    print!("//! Generated for Unicode version {version}");
+    print!(
+        r#"
 
-use super::types::LineBreakClass::{self, *};
+use super::types::LineBreakClass::{{self, *}};
 
 pub const LINE_BREAK_RULES: &[(u32, u32, LineBreakClass)] = &[
 "#,
-    )
-    .unwrap();
+    );
     for l in &line_break_table {
-        file.write_all(format!("    (0x{:X}, 0x{:X}, {:?}),\n", l.0, l.1, l.2).as_bytes())
-            .unwrap();
+        println!("    (0x{:X}, 0x{:X}, {:?}),", l.0, l.1, l.2);
     }
-    file.write_all(b"];\n").unwrap();
+    println!("];");
 
     for (name, filter) in [
         (
@@ -421,31 +402,26 @@ pub const LINE_BREAK_RULES: &[(u32, u32, LineBreakClass)] = &[
     ]
     .iter()
     {
-        file.write_all(
-            format!(
-                r#"
+        print!(
+            r#"
 pub const {name}: &[(u32, u32)] = &[
 "#
-            )
-            .as_bytes(),
-        )
-        .unwrap();
+        );
         let mut iter = codepoints.iter().filter(filter);
         if let Some(prev) = iter.next() {
             let mut prev = prev.raw;
             let mut a = prev;
             for cp in iter {
                 if prev + 1 != cp.raw {
-                    file.write_all(format!("    (0x{a:X}, 0x{prev:X}),\n").as_bytes())
-                        .unwrap();
+                    println!("    (0x{a:X}, 0x{prev:X}),");
                     a = cp.raw;
                 }
                 prev = cp.raw;
             }
-            file.write_all(format!("    (0x{a:X}, 0x{prev:X}),\n").as_bytes())
-                .unwrap();
+            println!("    (0x{a:X}, 0x{prev:X}),");
         }
-        file.write_all(b"];\n").unwrap();
+        println!("];");
     }
+
     Ok(())
 }

@@ -21,6 +21,7 @@
 
 macro_rules! define_line_break_class {
     ($($classname:ident),*$(,)?)=> {
+        #[allow(clippy::upper_case_acronyms)]
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub enum LineBreakClass {
             $($classname,)*
