@@ -132,10 +132,6 @@ test-docs:
 	@echo RUSTFLAGS=\"'${RUSTFLAGS}'\" ${CARGO_BIN} test -j1 ${CARGO_ARGS} ${CARGO_COLOR}--target-dir=\""${CARGO_TARGET_DIR}"\" ${FEATURES} --all --doc -- --test-threads=8
 	@RUSTFLAGS='${RUSTFLAGS}' ${CARGO_BIN} test -j1  ${CARGO_ARGS} ${CARGO_COLOR}--target-dir="${CARGO_TARGET_DIR}" ${FEATURES} --all --doc -- --test-threads=8
 
-.PHONY: test-feature-permutations
-test-feature-permutations:
-	$(CARGO_HACK_BIN) hack --feature-powerset
-
 .PHONY: check-deps
 check-deps:
 	@(if ! echo ${MIN_RUSTC}\\n`${CARGO_BIN} --version | grep ^cargo | cut -d ' ' -f 2` | sort -CV; then echo "rust version >= ${RED}${MIN_RUSTC}${ANSI_RESET} required, found: `which ${CARGO_BIN}` `${CARGO_BIN} --version | cut -d ' ' -f 2`" \
