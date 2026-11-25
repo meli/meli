@@ -153,7 +153,7 @@ uninstall:
 	for MANPAGE in ${MANPAGES}; do \
 			SECTION=`echo $${MANPAGE} | rev | cut -d "." -f 1`; \
 			MANPAGEPATH="${DESTDIR}${MANDIR}/man$${SECTION}/$${MANPAGE}.gz"; \
-			rm -f "$${MANAGEPATH}"
+			rm -f "$${MANAGEPATH}" || exit $?
 	; done
 
 .PHONY: install-doc
@@ -162,10 +162,10 @@ install-doc:
 		echo " - ${BOLD}Installing manpages to ${ANSI_RESET}${DESTDIR}${MANDIR}:" ; \
 		for MANPAGE in ${MANPAGES}; do \
 			SECTION=`echo $${MANPAGE} | rev | cut -d "." -f 1`; \
-			mkdir -p $(DESTDIR)${MANDIR}/man$${SECTION} ; \
+			mkdir -p $(DESTDIR)${MANDIR}/man$${SECTION} || exit $? ; \
 			MANPAGEPATH=${DESTDIR}${MANDIR}/man$${SECTION}/$${MANPAGE}.gz; \
 			echo "  * installing $${MANPAGE} → ${GREEN}$${MANPAGEPATH}${ANSI_RESET}"; \
-			gzip -n < ${DOCS_SUBDIR}$${MANPAGE} > $${MANPAGEPATH} \
+			gzip -n < ${DOCS_SUBDIR}$${MANPAGE} > $${MANPAGEPATH} || exit $? \
 		; done ; \
 	(case ":${MANPATHS}:" in \
 	*:${DESTDIR}${MANDIR}:*) echo "\c";; \
@@ -181,9 +181,9 @@ install-bin: meli
 	*:${DESTDIR}${BINDIR}:*) echo "\n";; \
 	*) echo "\n${RED}${BOLD}WARNING${ANSI_RESET}: ${UNDERLINE}Path ${DESTDIR}${BINDIR} is not contained in your PATH variable.${ANSI_RESET} Consider adding it if necessary.\nPATH variable: ${PATH}";; \
 	esac
-	mkdir -p $(DESTDIR)${BINDIR}
-	rm -f  $(DESTDIR)${BINDIR}/meli
-	cp ./${CARGO_TARGET_DIR}/release/meli $(DESTDIR)${BINDIR}/meli
+	mkdir -p $(DESTDIR)${BINDIR} || exit $?
+	rm -f  $(DESTDIR)${BINDIR}/meli || exit $?
+	cp ./${CARGO_TARGET_DIR}/release/meli $(DESTDIR)${BINDIR}/meli || exit $?
 	chmod 755 $(DESTDIR)${BINDIR}/meli
 
 
