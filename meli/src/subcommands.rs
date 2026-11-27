@@ -369,8 +369,8 @@ pub fn tool(path: Option<PathBuf>, opt: ToolOpt) -> Result<()> {
                 futures::executor::block_on(ex.run(futures::future::pending::<()>()));
             });
 
-            let mut conn = melib::imap::ImapConnection::new_connection(
-                &imap.server_conf,
+            let mut conn = melib::imap::ImapConnection::new(
+                imap.server_conf.clone(),
                 "ImapType::shell".into(),
                 imap.uid_store.clone(),
                 true,
@@ -444,9 +444,12 @@ pub fn tool(path: Option<PathBuf>, opt: ToolOpt) -> Result<()> {
             });
 
             log::info!("connecting");
-            block_on(timeout(conn.inner.server_conf.timeout, conn.connect()))
-                .unwrap()
-                .unwrap();
+            block_on(timeout(
+                conn.inner.state.server_conf.timeout,
+                conn.connect(),
+            ))
+            .unwrap()
+            .unwrap();
             log::info!("connected");
             let mut input = String::new();
             const AVAILABLE_COMMANDS: &[&str] = &[

@@ -162,18 +162,6 @@ impl Default for ImapExtensionUse {
     }
 }
 
-#[derive(Debug)]
-pub struct ImapStream {
-    pub cmd_id: Saturating<usize>,
-    pub last_cmd: String,
-    pub id: Cow<'static, str>,
-    pub inner: Async<Connection>,
-    pub protocol: ImapProtocol,
-    pub current_mailbox: MailboxSelection,
-    pub timeout: Option<Duration>,
-    pub preauthed: bool,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MailboxSelection {
     None,
@@ -291,8 +279,8 @@ impl ConnectionMutex {
             }
             let mut guard = timeout_fn(mutex.uid_store.timeout, mutex.pool[i].lock()).await?;
             if guard.is_none() {
-                let mut new_pool_entry = ImapConnection::new_connection(
-                    &mutex.server_conf,
+                let mut new_pool_entry = ImapConnection::new(
+                    mutex.server_conf.clone(),
                     format!("imap-connection-pool-{i}").into(),
                     mutex.uid_store.clone(),
                     false,
@@ -364,15 +352,15 @@ impl ConnectionMutex {
 }
 
 #[derive(Debug)]
-pub struct ImapConnection {
+pub struct ImapStream {
+    pub cmd_id: Saturating<usize>,
+    pub last_cmd: String,
     pub id: Cow<'static, str>,
-    pub stream: Result<ImapStream>,
-    pub server_conf: ImapServerConf,
-    pub sync_policy: SyncPolicy,
-    pub uid_store: Arc<UIDStore>,
-    pub msn_index: HashMap<MailboxHash, super::MessageSequenceNumberMap>,
-    pub forward_untagged_responses: Option<Vec<BackendEvent>>,
-    pub send_state_changes: bool,
+    pub inner: Async<Connection>,
+    pub protocol: ImapProtocol,
+    pub current_mailbox: MailboxSelection,
+    pub timeout: Option<Duration>,
+    pub preauthed: bool,
 }
 
 impl ImapStream {
@@ -816,35 +804,55 @@ impl ImapStream {
     }
 }
 
+#[derive(Debug)]
+pub struct ImapConnectionState {
+    pub server_conf: ImapServerConf,
+    pub sync_policy: SyncPolicy,
+    pub uid_store: Arc<UIDStore>,
+    pub msn_index: HashMap<MailboxHash, super::MessageSequenceNumberMap>,
+    pub forward_untagged_responses: Option<Vec<BackendEvent>>,
+    pub send_state_changes: bool,
+}
+
+#[derive(Debug)]
+pub struct ImapConnection {
+    pub id: Cow<'static, str>,
+    pub stream: Result<ImapStream>,
+    pub state: ImapConnectionState,
+}
+
 impl ImapConnection {
-    pub fn new_connection(
-        server_conf: &ImapServerConf,
+    pub fn new(
+        server_conf: ImapServerConf,
         id: Cow<'static, str>,
         uid_store: Arc<UIDStore>,
         send_state_changes: bool,
     ) -> Self {
         Self {
-            stream: Err(Error::new("Offline".to_string())),
             id,
-            server_conf: server_conf.clone(),
-            sync_policy: if uid_store
-                .keep_offline_cache
-                .load(std::sync::atomic::Ordering::SeqCst)
-            {
-                SyncPolicy::Basic
-            } else {
-                SyncPolicy::None
+            stream: Err(Error::new("Offline".to_string())),
+            state: ImapConnectionState {
+                server_conf,
+                sync_policy: if uid_store
+                    .keep_offline_cache
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    SyncPolicy::Basic
+                } else {
+                    SyncPolicy::None
+                },
+                uid_store,
+                msn_index: Default::default(),
+                send_state_changes,
+                forward_untagged_responses: None,
             },
-            uid_store,
-            msn_index: Default::default(),
-            send_state_changes,
-            forward_untagged_responses: None,
         }
     }
 
     pub fn connect<'a>(&'a mut self) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
-            if let (time, ref mut status @ Ok(())) = *self.uid_store.is_online.lock().unwrap() {
+            if let (time, ref mut status @ Ok(())) = *self.state.uid_store.is_online.lock().unwrap()
+            {
                 if SystemTime::now().duration_since(time).unwrap_or_default()
                     >= IMAP_PROTOCOL_TIMEOUT
                 {
@@ -883,20 +891,20 @@ impl ImapConnection {
                 }
             }
             let new_stream = ImapStream::new(
-                &self.server_conf,
+                &self.state.server_conf,
                 self.id.clone(),
-                &self.uid_store,
-                self.send_state_changes,
+                &self.state.uid_store,
+                self.state.send_state_changes,
             )
             .await;
             if let Err(err) = new_stream.as_ref() {
-                self.uid_store.is_online.lock().unwrap().1 = Err(err.clone());
+                self.state.uid_store.is_online.lock().unwrap().1 = Err(err.clone());
             } else {
-                *self.uid_store.is_online.lock().unwrap() = (SystemTime::now(), Ok(()));
+                *self.state.uid_store.is_online.lock().unwrap() = (SystemTime::now(), Ok(()));
             }
             let (capabilities, stream) = new_stream?;
-            *self.uid_store.preauth_capabilities.lock().unwrap() = capabilities.clone();
-            *self.uid_store.capabilities.lock().unwrap() = capabilities.clone();
+            *self.state.uid_store.preauth_capabilities.lock().unwrap() = capabilities.clone();
+            *self.state.uid_store.capabilities.lock().unwrap() = capabilities.clone();
             self.stream = Ok(stream);
             self.authenticate().await?;
             match self.stream.as_ref()?.protocol {
@@ -912,7 +920,7 @@ impl ImapConnection {
                         },
                 } => {
                     if capabilities.contains(&b"CONDSTORE"[..]) && condstore {
-                        match self.sync_policy {
+                        match self.state.sync_policy {
                             SyncPolicy::None => { /* do nothing, sync is disabled */ }
                             _ => {
                                 /* Upgrade to Condstore */
@@ -938,7 +946,7 @@ impl ImapConnection {
                                 }
                                 self.read_response(&mut ret, RequiredResponses::empty())
                                     .await?;
-                                self.sync_policy = SyncPolicy::Condstore;
+                                self.state.sync_policy = SyncPolicy::Condstore;
                             }
                         }
                     }
@@ -953,7 +961,7 @@ impl ImapConnection {
                                 log::warn!(
                                     "Could not use COMPRESS=DEFLATE in account `{}`: server \
                                      replied with BYE `{}`. Retrying without deflate compression.",
-                                    self.uid_store.account_name,
+                                    self.state.uid_store.account_name,
                                     code
                                 );
                                 self.stream.as_mut()?.protocol.set_deflate(false);
@@ -988,7 +996,7 @@ impl ImapConnection {
                                 log::warn!(
                                     "Could not use COMPRESS=DEFLATE in account `{}`: server \
                                      replied with {}",
-                                    self.uid_store.account_name,
+                                    self.state.uid_store.account_name,
                                     code,
                                 );
                             }
@@ -1010,9 +1018,9 @@ impl ImapConnection {
             let mut response = Vec::new();
             ret.clear();
             self.stream.as_mut()?.read_response(&mut response).await?;
-            *self.uid_store.is_online.lock().unwrap() = (SystemTime::now(), Ok(()));
+            *self.state.uid_store.is_online.lock().unwrap() = (SystemTime::now(), Ok(()));
 
-            match self.server_conf.protocol {
+            match self.state.server_conf.protocol {
                 ImapProtocol::IMAP { .. } if response.trim().is_empty() => {
                     let err: Error = Error::new("Disconnected")
                         .set_kind(ErrorKind::Network(NetworkErrorKind::ConnectionFailed));
@@ -1058,8 +1066,8 @@ impl ImapConnection {
                             if let Some(ref last_cmd) = last_cmd {
                                 imap_log!(trace, self, "{}", last_cmd);
                             }
-                            (self.uid_store.event_consumer)(
-                                self.uid_store.account_hash,
+                            (self.state.uid_store.event_consumer)(
+                                self.state.uid_store.account_hash,
                                 BackendEvent::Notice {
                                     description: response_code.to_string(),
                                     content: last_cmd,
@@ -1079,7 +1087,7 @@ impl ImapConnection {
                         {
                             if let Some(ev) = self.process_untagged(untagged_response).await? {
                                 if let Some(forward_untagged_responses) =
-                                    &mut self.forward_untagged_responses
+                                    &mut self.state.forward_untagged_responses
                                 {
                                     forward_untagged_responses.push(ev);
                                 } else {
@@ -1136,7 +1144,7 @@ impl ImapConnection {
                 Err(err)
             }
             Ok(cmd_id) => {
-                *self.uid_store.is_online.lock().unwrap() = (SystemTime::now(), Ok(()));
+                *self.state.uid_store.is_online.lock().unwrap() = (SystemTime::now(), Ok(()));
                 Ok(cmd_id)
             }
         }
@@ -1152,7 +1160,7 @@ impl ImapConnection {
                 Err(err)
             }
             Ok(cmd_id) => {
-                *self.uid_store.is_online.lock().unwrap() = (SystemTime::now(), Ok(()));
+                *self.state.uid_store.is_online.lock().unwrap() = (SystemTime::now(), Ok(()));
                 Ok(cmd_id)
             }
         }
@@ -1201,7 +1209,7 @@ impl ImapConnection {
             return Ok(latest_response.clone());
         }
         let (imap_path, no_select, permissions) = {
-            let m = &self.uid_store.mailboxes.lock().await[&mailbox_hash];
+            let m = &self.state.uid_store.mailboxes.lock().await[&mailbox_hash];
             (
                 m.imap_path().to_string(),
                 m.no_select,
@@ -1228,7 +1236,8 @@ impl ImapConnection {
         let select_response = protocol_parser::select_response(ret).chain_err_summary(|| {
             format!("Could not parse select response for mailbox {imap_path}")
         })?;
-        self.uid_store
+        self.state
+            .uid_store
             .mailboxes
             .lock()
             .await
@@ -1274,7 +1283,7 @@ impl ImapConnection {
             return Ok(latest_response.clone());
         }
         let (imap_path, no_select) = {
-            let m = &self.uid_store.mailboxes.lock().await[&mailbox_hash];
+            let m = &self.state.uid_store.mailboxes.lock().await[&mailbox_hash];
             (m.imap_path().to_string(), m.no_select)
         };
         if no_select {
@@ -1309,6 +1318,7 @@ impl ImapConnection {
             MailboxSelection::Examine { .. } | MailboxSelection::Select { .. } => {
                 let mut response = Vec::with_capacity(8 * 1024);
                 if self
+                    .state
                     .uid_store
                     .capabilities
                     .lock()
@@ -1326,7 +1336,7 @@ impl ImapConnection {
                      */
                     let mut nonexistent = "blurdybloop".to_string();
                     {
-                        let mailboxes = self.uid_store.mailboxes.lock().await;
+                        let mailboxes = self.state.uid_store.mailboxes.lock().await;
                         while mailboxes.values().any(|m| m.imap_path() == nonexistent) {
                             nonexistent.push('p');
                         }
@@ -1347,7 +1357,7 @@ impl ImapConnection {
     }
 
     pub fn add_backend_event(&self, ev: BackendEvent) {
-        (self.uid_store.event_consumer)(self.uid_store.account_hash, ev);
+        (self.state.uid_store.event_consumer)(self.state.uid_store.account_hash, ev);
     }
 
     pub async fn create_uid_msn_cache(
@@ -1365,7 +1375,7 @@ impl ImapConnection {
         .await?;
         self.read_response(&mut response, RequiredResponses::SEARCH)
             .await?;
-        let msn_index = self.msn_index.entry(mailbox_hash).or_default();
+        let msn_index = self.state.msn_index.entry(mailbox_hash).or_default();
         msn_index.recreate_from_search_results(&response)
     }
 
@@ -1374,30 +1384,36 @@ impl ImapConnection {
             return Ok(());
         }
         let hostname = self
+            .state
             .server_conf
             .hostname
             .value_with_timeout(
-                self.server_conf
+                self.state
+                    .server_conf
                     .timeout
                     .unwrap_or(Duration::from_millis(100)),
             )
             .await?;
-        match self.server_conf.protocol {
+        match self.state.server_conf.protocol {
             ImapProtocol::ManageSieve => {
                 let username = self
+                    .state
                     .server_conf
                     .username
                     .value_with_timeout(
-                        self.server_conf
+                        self.state
+                            .server_conf
                             .timeout
                             .unwrap_or(Duration::from_millis(100)),
                     )
                     .await?;
                 let password = self
+                    .state
                     .server_conf
                     .password
                     .value_with_timeout(
-                        self.server_conf
+                        self.state
+                            .server_conf
                             .timeout
                             .unwrap_or(Duration::from_millis(100)),
                     )
@@ -1437,13 +1453,13 @@ impl ImapConnection {
                 let required_auth_responses =
                     RequiredResponses::CAPABILITY | RequiredResponses::NO_OR_BAD;
                 let mut response = Vec::new();
-                let mut capabilities = self.uid_store.capabilities.lock().unwrap().clone();
+                let mut capabilities = self.state.uid_store.capabilities.lock().unwrap().clone();
                 let has_sasl_ir: bool = capabilities
                     .iter()
                     .any(|cap| cap.eq_ignore_ascii_case(b"SASL-IR"));
-                if self.send_state_changes {
-                    (self.uid_store.event_consumer)(
-                        self.uid_store.account_hash,
+                if self.state.send_state_changes {
+                    (self.state.uid_store.event_consumer)(
+                        self.state.uid_store.account_hash,
                         BackendEvent::AccountStateChange {
                             message: "Attempting authentication.".into(),
                         },
@@ -1474,7 +1490,7 @@ impl ImapConnection {
                         ))
                         .set_kind(ErrorKind::Authentication));
                     };
-                    if !self.server_conf.use_tls {
+                    if !self.state.server_conf.use_tls {
                         return Err(Error::new(format!(
                             "Cannot authenticate to {hostname} with {}: it is not encrypted with \
                              TLS which is required",
@@ -1486,21 +1502,25 @@ impl ImapConnection {
                         ))
                         .set_kind(ErrorKind::Configuration));
                     }
-                    let port = self.server_conf.port;
+                    let port = self.state.server_conf.port;
                     let username = self
+                        .state
                         .server_conf
                         .username
                         .value_with_timeout(
-                            self.server_conf
+                            self.state
+                                .server_conf
                                 .timeout
                                 .unwrap_or(Duration::from_millis(100)),
                         )
                         .await?;
                     let password = self
+                        .state
                         .server_conf
                         .password
                         .value_with_timeout(
-                            self.server_conf
+                            self.state
+                                .server_conf
                                 .timeout
                                 .unwrap_or(Duration::from_millis(100)),
                         )
@@ -1651,19 +1671,23 @@ impl ImapConnection {
                     .any(|cap| cap.eq_ignore_ascii_case(b"AUTH=PLAIN"))
                 {
                     let username = self
+                        .state
                         .server_conf
                         .username
                         .value_with_timeout(
-                            self.server_conf
+                            self.state
+                                .server_conf
                                 .timeout
                                 .unwrap_or(Duration::from_millis(100)),
                         )
                         .await?;
                     let password = self
+                        .state
                         .server_conf
                         .password
                         .value_with_timeout(
-                            self.server_conf
+                            self.state
+                                .server_conf
                                 .timeout
                                 .unwrap_or(Duration::from_millis(100)),
                         )
@@ -1715,19 +1739,23 @@ impl ImapConnection {
                         .set_kind(ErrorKind::Configuration));
                     }
                     let username = self
+                        .state
                         .server_conf
                         .username
                         .value_with_timeout(
-                            self.server_conf
+                            self.state
+                                .server_conf
                                 .timeout
                                 .unwrap_or(Duration::from_millis(100)),
                         )
                         .await?;
                     let password = self
+                        .state
                         .server_conf
                         .password
                         .value_with_timeout(
-                            self.server_conf
+                            self.state
+                                .server_conf
                                 .timeout
                                 .unwrap_or(Duration::from_millis(100)),
                         )
@@ -1797,17 +1825,17 @@ impl ImapConnection {
                     }
                 }
                 capabilities = new_capabilities.clone();
-                *self.uid_store.capabilities.lock().unwrap() = new_capabilities;
-                if self.send_state_changes {
-                    (self.uid_store.event_consumer)(
-                        self.uid_store.account_hash,
+                *self.state.uid_store.capabilities.lock().unwrap() = new_capabilities;
+                if self.state.send_state_changes {
+                    (self.state.uid_store.event_consumer)(
+                        self.state.uid_store.account_hash,
                         BackendEvent::AccountStateChange {
                             message: "Authenticated.".into(),
                         },
                     );
                 }
                 if matches!(
-                    self.server_conf.protocol,
+                    self.state.server_conf.protocol,
                     ImapProtocol::IMAP {
                         extension_use: ImapExtensionUse { id: true, .. },
                         ..
@@ -1824,7 +1852,7 @@ impl ImapConnection {
                         .and_then(|()| Ok(id_ext_response(&response)?))
                     {
                         Ok((_, res @ Some(_))) => {
-                            *self.uid_store.server_id.lock().unwrap() = res;
+                            *self.state.uid_store.server_id.lock().unwrap() = res;
                         }
                         Ok((_, None)) => {}
                         Err(err) => {
@@ -1934,11 +1962,14 @@ async fn read(
 /// `MailBackend` methods.
 impl ImapConnection {
     pub async fn refresh(&mut self, mailbox_hash: MailboxHash) -> Result<()> {
-        let mailbox = timeout_fn(self.uid_store.timeout, self.uid_store.mailboxes.lock())
-            .await?
-            .get(&mailbox_hash)
-            .cloned()
-            .unwrap();
+        let mailbox = timeout_fn(
+            self.state.uid_store.timeout,
+            self.state.uid_store.mailboxes.lock(),
+        )
+        .await?
+        .get(&mailbox_hash)
+        .cloned()
+        .unwrap();
         if let Some(ev) = crate::imap::watch::examine_updates(mailbox, self).await? {
             self.add_backend_event(ev);
         }
@@ -1947,12 +1978,11 @@ impl ImapConnection {
 
     pub async fn is_online(&mut self) -> Result<()> {
         imap_log!(trace, self, "is_online");
-        let timeout = self.uid_store.timeout;
-        match timeout_fn(timeout, self.connect()).await {
+        match timeout_fn(self.state.uid_store.timeout, self.connect()).await {
             Ok(Ok(())) => Ok(()),
             Err(err) | Ok(Err(err)) => {
                 self.stream = Err(err.clone());
-                timeout_fn(timeout, self.connect()).await?
+                timeout_fn(self.state.uid_store.timeout, self.connect()).await?
             }
         }
     }
@@ -1967,7 +1997,7 @@ impl ImapConnection {
         self.select_mailbox(mailbox_hash, &mut response, true)
             .await?;
         let path = {
-            let mailboxes = self.uid_store.mailboxes.lock().await;
+            let mailboxes = self.state.uid_store.mailboxes.lock().await;
 
             let mailbox = mailboxes.get(&mailbox_hash).ok_or_else(|| {
                 Error::new(format!("Mailbox with hash {mailbox_hash} not found."))
@@ -1997,7 +2027,7 @@ impl ImapConnection {
             vec![]
         };
         let data = {
-            let capabilities = self.uid_store.capabilities.lock().unwrap();
+            let capabilities = self.state.uid_store.capabilities.lock().unwrap();
             let has_literal_plus: bool = capabilities
                 .iter()
                 .any(|cap| cap.eq_ignore_ascii_case(b"LITERAL+"));
@@ -2048,7 +2078,7 @@ impl ImapConnection {
 
         for l in response.split_rn() {
             if l.starts_with(b"* SEARCH") {
-                let uid_index = self.uid_store.uid_index.lock()?;
+                let uid_index = self.state.uid_store.uid_index.lock()?;
                 return Ok(Vec::from_iter(
                     String::from_utf8_lossy(l[b"* SEARCH".len()..].trim())
                         .split_whitespace()

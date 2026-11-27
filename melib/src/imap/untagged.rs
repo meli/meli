@@ -45,7 +45,7 @@ impl ImapConnection {
         macro_rules! try_fail {
             ($mailbox_hash: expr, $($result:expr $(,)*)+) => {
                 $(if let Err(err) = $result {
-                    self.uid_store.is_online.lock().unwrap().1 = Err(err.clone());
+                    self.state.uid_store.is_online.lock().unwrap().1 = Err(err.clone());
                     imap_log!(trace, self, "failure: {}", err.to_string());
                     log::debug!("failure: {}", err.to_string());
                     Err(err)
@@ -62,16 +62,17 @@ impl ImapConnection {
             MailboxSelection::None => return Ok(None),
         };
         let mailbox =
-            std::clone::Clone::clone(&self.uid_store.mailboxes.lock().await[&mailbox_hash]);
+            std::clone::Clone::clone(&self.state.uid_store.mailboxes.lock().await[&mailbox_hash]);
 
         let mut response = Vec::with_capacity(8 * 1024);
         match untagged_response {
             UntaggedResponse::Bye { reason } => {
-                self.uid_store.is_online.lock().unwrap().1 = Err(reason.into());
+                self.state.uid_store.is_online.lock().unwrap().1 = Err(reason.into());
                 Err(reason.into())
             }
             UntaggedResponse::Expunge(n) => {
                 let Some(deleted_uid) = self
+                    .state
                     .msn_index
                     .get_mut(&mailbox_hash)
                     .and_then(|msn_index| msn_index.expunge(&n))
@@ -79,13 +80,14 @@ impl ImapConnection {
                     log::debug!(
                         "Received expunge {} but mailbox msn index is {:?}",
                         n,
-                        self.msn_index.get(&mailbox_hash)
+                        self.state.msn_index.get(&mailbox_hash)
                     );
                     let uids = self.create_uid_msn_cache(mailbox_hash).await?;
                     let mut uid_events = vec![];
                     {
-                        let mut mboxes = self.uid_store.mailboxes.lock().await;
+                        let mut mboxes = self.state.uid_store.mailboxes.lock().await;
                         let deleted_uids_hashes = self
+                            .state
                             .uid_store
                             .uid_index
                             .lock()
@@ -95,7 +97,8 @@ impl ImapConnection {
                             .map(|((_, uid), hash)| (*uid, *hash))
                             .collect::<Vec<(UID, crate::email::EnvelopeHash)>>();
                         for (deleted_uid, deleted_hash) in deleted_uids_hashes {
-                            self.uid_store
+                            self.state
+                                .uid_store
                                 .uid_index
                                 .lock()
                                 .unwrap()
@@ -107,7 +110,8 @@ impl ImapConnection {
                                     counters.unseen.remove(deleted_hash);
                                 }
                             }
-                            self.uid_store
+                            self.state
+                                .uid_store
                                 .hash_index
                                 .lock()
                                 .unwrap()
@@ -115,7 +119,7 @@ impl ImapConnection {
                             uid_events.push((
                                 deleted_uid,
                                 RefreshEvent {
-                                    account_hash: self.uid_store.account_hash,
+                                    account_hash: self.state.uid_store.account_hash,
                                     mailbox_hash,
                                     kind: Remove(deleted_hash),
                                 },
@@ -123,6 +127,7 @@ impl ImapConnection {
                         }
                     }
                     if let Err(err) = self
+                        .state
                         .uid_store
                         .update(mailbox_hash, &uid_events)
                         .or_else(ignore_not_found)
@@ -144,6 +149,7 @@ impl ImapConnection {
                 };
                 imap_log!(trace, self, "expunge {}, UID = {}", n, deleted_uid);
                 let Some(deleted_hash) = self
+                    .state
                     .uid_store
                     .uid_index
                     .lock()
@@ -153,14 +159,15 @@ impl ImapConnection {
                     return Ok(None);
                 };
                 {
-                    let mut mboxes = self.uid_store.mailboxes.lock().await;
+                    let mut mboxes = self.state.uid_store.mailboxes.lock().await;
                     if let Some(mbx) = mboxes.get_mut(&mailbox_hash) {
                         let mut counters = mbx.counters.lock().unwrap();
                         counters.total.remove(deleted_hash);
                         counters.unseen.remove(deleted_hash);
                     }
                 }
-                self.uid_store
+                self.state
+                    .uid_store
                     .hash_index
                     .lock()
                     .unwrap()
@@ -168,13 +175,14 @@ impl ImapConnection {
                 let pair = [(
                     deleted_uid,
                     RefreshEvent {
-                        account_hash: self.uid_store.account_hash,
+                        account_hash: self.state.uid_store.account_hash,
                         mailbox_hash,
                         kind: Remove(deleted_hash),
                     },
                 )];
 
                 if let Err(err) = self
+                    .state
                     .uid_store
                     .update(mailbox_hash, &pair)
                     .or_else(ignore_not_found)
@@ -199,7 +207,8 @@ impl ImapConnection {
                 // rfc9051 7.4.1. EXISTS Response
                 let mut events = vec![];
                 let previous_exists = {
-                    self.msn_index
+                    self.state
+                        .msn_index
                         .entry(mailbox_hash)
                         .or_default()
                         .exists()
@@ -218,8 +227,9 @@ impl ImapConnection {
                     let uids = self.create_uid_msn_cache(mailbox_hash).await?;
                     let mut uid_events = vec![];
                     {
-                        let mut mboxes = self.uid_store.mailboxes.lock().await;
+                        let mut mboxes = self.state.uid_store.mailboxes.lock().await;
                         let deleted_uids_hashes = self
+                            .state
                             .uid_store
                             .uid_index
                             .lock()
@@ -229,7 +239,8 @@ impl ImapConnection {
                             .map(|((_, uid), hash)| (*uid, *hash))
                             .collect::<Vec<(UID, crate::email::EnvelopeHash)>>();
                         for (deleted_uid, deleted_hash) in deleted_uids_hashes {
-                            self.uid_store
+                            self.state
+                                .uid_store
                                 .uid_index
                                 .lock()
                                 .unwrap()
@@ -241,7 +252,8 @@ impl ImapConnection {
                                     counters.unseen.remove(deleted_hash);
                                 }
                             }
-                            self.uid_store
+                            self.state
+                                .uid_store
                                 .hash_index
                                 .lock()
                                 .unwrap()
@@ -249,7 +261,7 @@ impl ImapConnection {
                             uid_events.push((
                                 deleted_uid,
                                 RefreshEvent {
-                                    account_hash: self.uid_store.account_hash,
+                                    account_hash: self.state.uid_store.account_hash,
                                     mailbox_hash,
                                     kind: Remove(deleted_hash),
                                 },
@@ -257,6 +269,7 @@ impl ImapConnection {
                         }
                     }
                     if let Err(err) = self
+                        .state
                         .uid_store
                         .update(mailbox_hash, &uid_events)
                         .or_else(ignore_not_found)
@@ -274,6 +287,7 @@ impl ImapConnection {
                     }
 
                     let lastseenuid = self
+                        .state
                         .uid_store
                         .lastseenuid
                         .lock()
@@ -362,7 +376,8 @@ impl ImapConnection {
                         env.set_references(value);
                     }
                     {
-                        let mut tag_lck = self.uid_store.collection.tag_index.write().unwrap();
+                        let mut tag_lck =
+                            self.state.uid_store.collection.tag_index.write().unwrap();
                         let mut counters = mailbox.counters.lock().unwrap();
                         if let Some((flags, keywords)) = flags {
                             env.set_flags(*flags);
@@ -378,16 +393,19 @@ impl ImapConnection {
                         counters.total.insert_new(env.hash());
                     }
                     recreate_msn |= !self
+                        .state
                         .msn_index
                         .entry(mailbox_hash)
                         .or_default()
                         .insert(*message_sequence_number, uid);
-                    self.uid_store
+                    self.state
+                        .uid_store
                         .hash_index
                         .lock()
                         .unwrap()
                         .insert(env.hash(), (uid, mailbox_hash));
-                    self.uid_store
+                    self.state
+                        .uid_store
                         .uid_index
                         .lock()
                         .unwrap()
@@ -398,6 +416,7 @@ impl ImapConnection {
                 }
                 {
                     if let Err(err) = self
+                        .state
                         .uid_store
                         .insert_envelopes(mailbox_hash, &fetch_responses)
                         .or_else(ignore_not_found)
@@ -426,7 +445,7 @@ impl ImapConnection {
                             mailbox.path(),
                         );
                         events.push(RefreshEvent {
-                            account_hash: self.uid_store.account_hash,
+                            account_hash: self.state.uid_store.account_hash,
                             mailbox_hash,
                             kind: Create(Box::new(envelope)),
                         });
@@ -485,7 +504,8 @@ impl ImapConnection {
                             if let Some(value) = references {
                                 env.set_references(value);
                             }
-                            let mut tag_lck = self.uid_store.collection.tag_index.write().unwrap();
+                            let mut tag_lck =
+                                self.state.uid_store.collection.tag_index.write().unwrap();
                             let mut counters = mailbox.counters.lock().unwrap();
                             if let Some((flags, keywords)) = flags {
                                 env.set_flags(*flags);
@@ -502,6 +522,7 @@ impl ImapConnection {
                         }
                         {
                             if let Err(err) = self
+                                .state
                                 .uid_store
                                 .insert_envelopes(mailbox_hash, &v)
                                 .or_else(ignore_not_found)
@@ -526,16 +547,19 @@ impl ImapConnection {
                             } = response
                             {
                                 recreate_msn |= !self
+                                    .state
                                     .msn_index
                                     .entry(mailbox_hash)
                                     .or_default()
                                     .insert(message_sequence_number, uid);
-                                self.uid_store
+                                self.state
+                                    .uid_store
                                     .hash_index
                                     .lock()
                                     .unwrap()
                                     .insert(envelope.hash(), (uid, mailbox_hash));
-                                self.uid_store
+                                self.state
+                                    .uid_store
                                     .uid_index
                                     .lock()
                                     .unwrap()
@@ -547,7 +571,7 @@ impl ImapConnection {
                                     mailbox.path(),
                                 );
                                 events.push(RefreshEvent {
-                                    account_hash: self.uid_store.account_hash,
+                                    account_hash: self.state.uid_store.account_hash,
                                     mailbox_hash,
                                     kind: Create(Box::new(envelope)),
                                 });
@@ -614,6 +638,7 @@ impl ImapConnection {
                         }
                     };
                     let recreate_msn = !self
+                        .state
                         .msn_index
                         .entry(mailbox_hash)
                         .or_default()
@@ -624,6 +649,7 @@ impl ImapConnection {
                     log::debug!("fetch uid {} {:?}", uid, flags);
                     if let Some(env_hash) = {
                         let temp = self
+                            .state
                             .uid_store
                             .uid_index
                             .lock()
@@ -633,20 +659,21 @@ impl ImapConnection {
                         temp
                     } {
                         if !flags.0.intersects(crate::email::Flag::SEEN) {
-                            for mbx in self.uid_store.mailboxes.lock().await.values_mut() {
+                            for mbx in self.state.uid_store.mailboxes.lock().await.values_mut() {
                                 let mut counters = mbx.counters.lock().unwrap();
                                 if counters.total.contains(&env_hash) {
                                     counters.unseen.insert_new(env_hash);
                                 }
                             }
                         } else {
-                            for mbx in self.uid_store.mailboxes.lock().await.values_mut() {
+                            for mbx in self.state.uid_store.mailboxes.lock().await.values_mut() {
                                 mbx.counters.lock().unwrap().unseen.remove(env_hash);
                             }
                         }
                         mailbox.counters.lock().unwrap().total.insert_new(env_hash);
                         if let Some(modseq) = modseq {
-                            self.uid_store
+                            self.state
+                                .uid_store
                                 .modseq
                                 .lock()
                                 .unwrap()
@@ -655,13 +682,13 @@ impl ImapConnection {
                         let event: [(UID, RefreshEvent); 1] = [(
                             uid,
                             RefreshEvent {
-                                account_hash: self.uid_store.account_hash,
+                                account_hash: self.state.uid_store.account_hash,
                                 mailbox_hash,
                                 kind: NewFlags(env_hash, flags),
                             },
                         )];
                         {
-                            self.uid_store.update(mailbox_hash, &event)?;
+                            self.state.uid_store.update(mailbox_hash, &event)?;
                         }
                         let [(_, ev)] = event;
                         Ok(Some(ev.into()))

@@ -107,8 +107,8 @@ impl ManageSieveConnection {
             )
         });
         Ok(Self {
-            inner: ImapConnection::new_connection(
-                &server_conf,
+            inner: ImapConnection::new(
+                server_conf,
                 format!(
                     "{}-ManageSieveConnection",
                     uid_store.account_name.as_ref().trim_at_boundary(25)

@@ -210,7 +210,7 @@ pub fn idle(kit: ImapWatchKit) -> impl futures::stream::Stream<Item = Result<Bac
                     .conn
                     .read_response(&mut response, RequiredResponses::UNTAGGED)
                     .await?;
-                blockn.conn.forward_untagged_responses = Some(vec![]);
+                blockn.conn.state.forward_untagged_responses = Some(vec![]);
                 for l in lines.split_rn().chain(response.split_rn()) {
                     log::trace!("process_untagged {:?}", String::from_utf8_lossy(l));
                     if l.starts_with(b"+ ")
@@ -229,7 +229,9 @@ pub fn idle(kit: ImapWatchKit) -> impl futures::stream::Stream<Item = Result<Bac
                         }
                     }
                 }
-                if let Some(untagged_responses) = blockn.conn.forward_untagged_responses.take() {
+                if let Some(untagged_responses) =
+                    blockn.conn.state.forward_untagged_responses.take()
+                {
                     for ev in untagged_responses {
                         events.push(ev);
                     }
@@ -254,7 +256,7 @@ pub async fn examine_updates(
             .into_iter()
             .map(|env| RefreshEvent {
                 mailbox_hash,
-                account_hash: conn.uid_store.account_hash,
+                account_hash: conn.state.uid_store.account_hash,
                 kind: RefreshEventKind::Create(Box::new(env)),
             })
             .collect::<Vec<_>>()
@@ -266,13 +268,13 @@ pub async fn examine_updates(
             .examine_mailbox(mailbox_hash, &mut response, true)
             .await?;
         if let Some(uidvalidity) = select_response.uidvalidity {
-            let mut uidvalidities = conn.uid_store.uidvalidity.lock().unwrap();
+            let mut uidvalidities = conn.state.uid_store.uidvalidity.lock().unwrap();
 
             if let Some(v) = uidvalidities.get(&mailbox_hash) {
                 if *v != uidvalidity {
                     return Ok(Some(
                         RefreshEvent {
-                            account_hash: conn.uid_store.account_hash,
+                            account_hash: conn.state.uid_store.account_hash,
                             mailbox_hash,
                             kind: RefreshEventKind::Rescan,
                         }
@@ -295,6 +297,7 @@ pub async fn examine_updates(
         if mailbox.is_cold() {
             /* Mailbox hasn't been loaded yet */
             let has_list_status: bool = conn
+                .state
                 .uid_store
                 .capabilities
                 .lock()
@@ -411,7 +414,7 @@ pub async fn examine_updates(
             if let Some(value) = references {
                 env.set_references(value);
             }
-            let mut tag_lck = conn.uid_store.collection.tag_index.write().unwrap();
+            let mut tag_lck = conn.state.uid_store.collection.tag_index.write().unwrap();
             if let Some((flags, keywords)) = flags {
                 let mut counters = mailbox.counters.lock().unwrap();
                 env.set_flags(*flags);
@@ -427,7 +430,8 @@ pub async fn examine_updates(
             }
         }
         {
-            conn.uid_store
+            conn.state
+                .uid_store
                 .insert_envelopes(mailbox_hash, &v)
                 .or_else(ignore_not_found)
                 .chain_err_summary(|| {
@@ -453,6 +457,7 @@ pub async fn examine_updates(
             }
             let uid = uid.unwrap();
             if conn
+                .state
                 .uid_store
                 .uid_index
                 .lock()
@@ -469,22 +474,25 @@ pub async fn examine_updates(
                 mailbox.path(),
             );
             recreate_msn |= !conn
+                .state
                 .msn_index
                 .entry(mailbox_hash)
                 .or_default()
                 .insert(message_sequence_number, uid);
-            conn.uid_store
+            conn.state
+                .uid_store
                 .hash_index
                 .lock()
                 .unwrap()
                 .insert(env.hash(), (uid, mailbox_hash));
-            conn.uid_store
+            conn.state
+                .uid_store
                 .uid_index
                 .lock()
                 .unwrap()
                 .insert((mailbox_hash, uid), env.hash());
             events.push(RefreshEvent {
-                account_hash: conn.uid_store.account_hash,
+                account_hash: conn.state.uid_store.account_hash,
                 mailbox_hash,
                 kind: RefreshEventKind::Create(Box::new(env)),
             });

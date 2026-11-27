@@ -48,15 +48,15 @@ mod tests;
 
 impl ImapConnection {
     pub async fn resync(&mut self, mailbox_hash: MailboxHash) -> Result<Option<Vec<Envelope>>> {
-        if matches!(self.sync_policy, SyncPolicy::None) {
+        if matches!(self.state.sync_policy, SyncPolicy::None) {
             return Ok(None);
         }
 
-        if self.uid_store.mailbox_state(mailbox_hash)?.is_none() {
+        if self.state.uid_store.mailbox_state(mailbox_hash)?.is_none() {
             return Ok(None);
         }
 
-        match self.sync_policy {
+        match self.state.sync_policy {
             SyncPolicy::None => Ok(None),
             SyncPolicy::Basic => self.resync_basic(mailbox_hash).await,
             SyncPolicy::Condstore => self.resync_condstore(mailbox_hash).await,
@@ -86,13 +86,15 @@ impl ImapConnection {
 
         // Step 1: Check UIDVALIDITY
         let (cached_uidvalidity, Some(lastseenuid)) = (
-            self.uid_store
+            self.state
+                .uid_store
                 .uidvalidity
                 .lock()
                 .unwrap()
                 .get(&mailbox_hash)
                 .cloned(),
-            self.uid_store
+            self.state
+                .uid_store
                 .lastseenuid
                 .lock()
                 .unwrap()
@@ -110,16 +112,18 @@ impl ImapConnection {
             return Ok(None);
         };
         if Some(select_response_uidvalidity) != cached_uidvalidity {
-            self.uid_store
+            self.state
+                .uid_store
                 .init_mailbox(mailbox_hash, &select_response)?;
             return Ok(None);
         }
 
-        self.uid_store
+        self.state
+            .uid_store
             .update_mailbox(mailbox_hash, &select_response)?;
 
         let (mailbox_path, counters) = {
-            let f = &self.uid_store.mailboxes.lock().await[&mailbox_hash];
+            let f = &self.state.uid_store.mailboxes.lock().await[&mailbox_hash];
             (f.imap_path().to_string(), f.counters.clone())
         };
         let mut refresh_events = vec![];
@@ -154,7 +158,7 @@ impl ImapConnection {
         v.retain(|f| f.uid != Some(lastseenuid));
         {
             {
-                let mut tag_lck = self.uid_store.collection.tag_index.write().unwrap();
+                let mut tag_lck = self.state.uid_store.collection.tag_index.write().unwrap();
                 for FetchResponse {
                     ref uid,
                     ref mut envelope,
@@ -187,7 +191,8 @@ impl ImapConnection {
                 }
             }
 
-            self.uid_store
+            self.state
+                .uid_store
                 .insert_envelopes(mailbox_hash, &v)
                 .chain_err_summary(|| {
                     format!("Could not save envelopes in cache for mailbox {mailbox_path}")
@@ -215,8 +220,8 @@ impl ImapConnection {
             .await?;
         let (_, v, _) = protocol_parser::fetch_responses(&response)?;
         {
-            let mut env_lck = self.uid_store.envelopes.lock().unwrap();
-            let mut tag_lck = self.uid_store.collection.tag_index.write().unwrap();
+            let mut env_lck = self.state.uid_store.envelopes.lock().unwrap();
+            let mut tag_lck = self.state.uid_store.collection.tag_index.write().unwrap();
             for FetchResponse { uid, flags, .. } in v {
                 let uid = uid.unwrap();
                 let env_hash = generate_envelope_hash(&mailbox_path, &uid);
@@ -248,7 +253,7 @@ impl ImapConnection {
                             uid,
                             RefreshEvent {
                                 mailbox_hash,
-                                account_hash: self.uid_store.account_hash,
+                                account_hash: self.state.uid_store.account_hash,
                                 kind: RefreshEventKind::NewFlags(env_hash, (flags, tags)),
                             },
                         ));
@@ -274,7 +279,7 @@ impl ImapConnection {
         }
         // Step 4. Remove events
         {
-            let mut env_lck = self.uid_store.envelopes.lock().unwrap();
+            let mut env_lck = self.state.uid_store.envelopes.lock().unwrap();
             let mut counters = counters.lock().unwrap();
             let _envs = env_lck
                 .iter()
@@ -302,7 +307,7 @@ impl ImapConnection {
                     env_lck[env_hash].uid,
                     RefreshEvent {
                         mailbox_hash,
-                        account_hash: self.uid_store.account_hash,
+                        account_hash: self.state.uid_store.account_hash,
                         kind: RefreshEventKind::Remove(*env_hash),
                     },
                 ));
@@ -312,7 +317,7 @@ impl ImapConnection {
             }
         }
         // Step 5. Add events
-        self.uid_store.update(mailbox_hash, &refresh_events)?;
+        self.state.uid_store.update(mailbox_hash, &refresh_events)?;
         for (_uid, ev) in refresh_events {
             self.add_refresh_event(ev);
         }
@@ -332,6 +337,7 @@ impl ImapConnection {
         let mut response = Vec::with_capacity(8 * 1024);
 
         let cached_uidvalidity = self
+            .state
             .uid_store
             .uidvalidity
             .lock()
@@ -339,6 +345,7 @@ impl ImapConnection {
             .get(&mailbox_hash)
             .cloned();
         let lastseenuid = self
+            .state
             .uid_store
             .lastseenuid
             .lock()
@@ -346,6 +353,7 @@ impl ImapConnection {
             .get(&mailbox_hash)
             .cloned();
         let cached_highestmodseq = self
+            .state
             .uid_store
             .highestmodseqs
             .lock()
@@ -375,7 +383,8 @@ impl ImapConnection {
             return Ok(None);
         };
         if Some(select_response_uidvalidity) != Some(cached_uidvalidity) {
-            self.uid_store
+            self.state
+                .uid_store
                 .init_mailbox(mailbox_hash, &select_response)?;
             return Ok(None);
         }
@@ -383,7 +392,8 @@ impl ImapConnection {
         let new_highestmodseq = match select_response.highestmodseq {
             None => return self.resync_basic(mailbox_hash).await,
             Some(Err(_)) => {
-                self.uid_store
+                self.state
+                    .uid_store
                     .highestmodseqs
                     .lock()
                     .unwrap()
@@ -393,11 +403,12 @@ impl ImapConnection {
             Some(Ok(v)) => v,
         };
 
-        self.uid_store
+        self.state
+            .uid_store
             .update_mailbox(mailbox_hash, &select_response)?;
 
         let (mailbox_path, counters) = {
-            let f = &self.uid_store.mailboxes.lock().await[&mailbox_hash];
+            let f = &self.state.uid_store.mailboxes.lock().await[&mailbox_hash];
             (f.imap_path().to_string(), f.counters.clone())
         };
 
@@ -448,7 +459,7 @@ impl ImapConnection {
             v.retain(|f| f.uid != Some(lastseenuid));
             {
                 {
-                    let mut tag_lck = self.uid_store.collection.tag_index.write().unwrap();
+                    let mut tag_lck = self.state.uid_store.collection.tag_index.write().unwrap();
                     for FetchResponse {
                         ref uid,
                         ref mut envelope,
@@ -479,7 +490,8 @@ impl ImapConnection {
                         }
                     }
                 }
-                self.uid_store
+                self.state
+                    .uid_store
                     .insert_envelopes(mailbox_hash, &v)
                     .chain_err_summary(|| {
                         format!("Could not save envelopes in cache for mailbox {mailbox_path}")
@@ -517,8 +529,8 @@ impl ImapConnection {
             )
             .await?;
             // 1) update cached flags for old messages;
-            let mut env_lck = self.uid_store.envelopes.lock().unwrap();
-            let mut tag_lck = self.uid_store.collection.tag_index.write().unwrap();
+            let mut env_lck = self.state.uid_store.envelopes.lock().unwrap();
+            let mut tag_lck = self.state.uid_store.collection.tag_index.write().unwrap();
             let (_, v, _) = protocol_parser::fetch_responses(&response)?;
             {
                 for FetchResponse { uid, flags, .. } in v {
@@ -552,7 +564,7 @@ impl ImapConnection {
                                 uid,
                                 RefreshEvent {
                                     mailbox_hash,
-                                    account_hash: self.uid_store.account_hash,
+                                    account_hash: self.state.uid_store.account_hash,
                                     kind: RefreshEventKind::NewFlags(env_hash, (flags, tags)),
                                 },
                             ));
@@ -560,7 +572,8 @@ impl ImapConnection {
                     }
                 }
             }
-            self.uid_store
+            self.state
+                .uid_store
                 .highestmodseqs
                 .lock()
                 .unwrap()
@@ -595,7 +608,7 @@ impl ImapConnection {
                 valid_envs.insert(generate_envelope_hash(&mailbox_path, &uid));
             }
             {
-                let mut env_lck = self.uid_store.envelopes.lock().unwrap();
+                let mut env_lck = self.state.uid_store.envelopes.lock().unwrap();
                 let mut counters = counters.lock().unwrap();
                 let olds = env_lck
                     .iter()
@@ -612,7 +625,7 @@ impl ImapConnection {
                         env_lck[env_hash].uid,
                         RefreshEvent {
                             mailbox_hash,
-                            account_hash: self.uid_store.account_hash,
+                            account_hash: self.state.uid_store.account_hash,
                             kind: RefreshEventKind::Remove(*env_hash),
                         },
                     ));
@@ -623,7 +636,7 @@ impl ImapConnection {
             }
         }
         // Step 5. Add events
-        self.uid_store.update(mailbox_hash, &refresh_events)?;
+        self.state.uid_store.update(mailbox_hash, &refresh_events)?;
         for (_uid, ev) in refresh_events {
             self.add_refresh_event(ev);
         }
@@ -649,6 +662,7 @@ impl ImapConnection {
 
     pub async fn init_mailbox(&mut self, mailbox_hash: MailboxHash) -> Result<SelectResponse> {
         if self
+            .state
             .msn_index
             .get(&mailbox_hash)
             .map(|i| i.is_empty())
@@ -658,7 +672,7 @@ impl ImapConnection {
         }
         let mut response = Vec::with_capacity(8 * 1024);
         let (counters, permissions) = {
-            let f = &self.uid_store.mailboxes.lock().await[&mailbox_hash];
+            let f = &self.state.uid_store.mailboxes.lock().await[&mailbox_hash];
             (f.counters.clone(), f.permissions.clone())
         };
 
@@ -669,14 +683,14 @@ impl ImapConnection {
             .await?;
         {
             if let Some(uidvalidity) = select_response.uidvalidity {
-                let mut uidvalidities = self.uid_store.uidvalidity.lock().unwrap();
+                let mut uidvalidities = self.state.uid_store.uidvalidity.lock().unwrap();
 
                 let v = uidvalidities.entry(mailbox_hash).or_insert(uidvalidity);
                 *v = uidvalidity;
             }
             {
                 if let Some(highestmodseq) = select_response.highestmodseq {
-                    let mut highestmodseqs = self.uid_store.highestmodseqs.lock().unwrap();
+                    let mut highestmodseqs = self.state.uid_store.highestmodseqs.lock().unwrap();
                     let v = highestmodseqs.entry(mailbox_hash).or_insert(highestmodseq);
                     *v = highestmodseq;
                 }

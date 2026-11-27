@@ -390,6 +390,7 @@ impl FetchState {
                             continue;
                         };
                         recreate_msn |= !conn
+                            .state
                             .msn_index
                             .entry(mailbox_hash)
                             .or_default()
@@ -443,7 +444,7 @@ impl FetchState {
         batch_size: UID,
         select_response: SelectResponse,
     ) -> Option<Result<Vec<EnvelopeHash>>> {
-        let mut uid_store = conn.uid_store.clone();
+        let mut uid_store = conn.state.uid_store.clone();
         if let Err(err) = uid_store
             .update_mailbox(mailbox_hash, &select_response)
             .chain_err_summary(|| format!("Could not load cache for mailbox {mailbox_hash}."))

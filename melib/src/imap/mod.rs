@@ -619,8 +619,8 @@ impl MailBackend for ImapType {
             let mut watch_kit: Pin<Box<dyn Stream<Item = Result<BackendEvent>> + Send>> =
                 if has_idle {
                     Box::pin(idle(ImapWatchKit {
-                        conn: ImapConnection::new_connection(
-                            &server_conf,
+                        conn: ImapConnection::new(
+                            server_conf.clone(),
                             format!(
                                 "{}-watch-IDLE",
                                 uid_store.account_name.as_ref().trim_at_boundary(25)
@@ -634,8 +634,8 @@ impl MailBackend for ImapType {
                     }))
                 } else {
                     Box::pin(poll_with_examine(ImapWatchKit {
-                        conn: ImapConnection::new_connection(
-                            &server_conf,
+                        conn: ImapConnection::new(
+                            server_conf.clone(),
                             format!(
                                 "{}-watch-poll_with_EXAMINE",
                                 uid_store.account_name.as_ref().trim_at_boundary(25)
@@ -759,7 +759,7 @@ impl MailBackend for ImapType {
         Ok(Box::pin(async move {
             let mut conn = connection.lock().await?;
             let dest_path = {
-                let mailboxes = conn.uid_store.mailboxes.lock().await;
+                let mailboxes = conn.state.uid_store.mailboxes.lock().await;
                 let mailbox = mailboxes
                     .get(&destination_mailbox_hash)
                     .ok_or_else(|| Error::new("Destination mailbox not found"))?;
@@ -825,7 +825,7 @@ impl MailBackend for ImapType {
                 /* Set flags/tags to true */
                 let mut set_seen = false;
                 let command = {
-                    let mut tag_lck = conn.uid_store.collection.tag_index.write().unwrap();
+                    let mut tag_lck = conn.state.uid_store.collection.tag_index.write().unwrap();
                     let flags = {
                         let mut tmp = Vec::new();
 
@@ -887,7 +887,7 @@ impl MailBackend for ImapType {
                 conn.read_response(&mut response, RequiredResponses::empty())
                     .await?;
                 if set_seen {
-                    for f in conn.uid_store.mailboxes.lock().await.values() {
+                    for f in conn.state.uid_store.mailboxes.lock().await.values() {
                         if let Ok(mut counters) = f.counters.lock() {
                             for env_hash in env_hashes.iter() {
                                 counters.unseen.remove(env_hash);
@@ -958,7 +958,7 @@ impl MailBackend for ImapType {
                 conn.read_response(&mut response, RequiredResponses::empty())
                     .await?;
                 if set_unseen {
-                    for f in conn.uid_store.mailboxes.lock().await.values() {
+                    for f in conn.state.uid_store.mailboxes.lock().await.values() {
                         if let Ok(mut counters) = f.counters.lock() {
                             let MailboxCounters {
                                 ref total,
@@ -972,6 +972,7 @@ impl MailBackend for ImapType {
                 }
             }
             if let Err(err) = conn
+                .state
                 .uid_store
                 .update_flags(env_hashes, mailbox_hash, flags)
                 .or_else(ignore_not_found)
@@ -999,6 +1000,7 @@ impl MailBackend for ImapType {
             let mut response = Vec::with_capacity(8 * 1024);
             let mut conn = connection.lock().await?;
             let has_uid_plus = conn
+                .state
                 .uid_store
                 .capabilities
                 .lock()
@@ -1383,7 +1385,7 @@ impl MailBackend for ImapType {
 
             for l in response.split_rn() {
                 if l.starts_with(b"* SEARCH") {
-                    let uid_index = conn.uid_store.uid_index.lock()?;
+                    let uid_index = conn.state.uid_store.uid_index.lock()?;
                     return Ok(Vec::from_iter(
                         String::from_utf8_lossy(l[b"* SEARCH".len()..].trim())
                             .split_whitespace()
@@ -1483,8 +1485,8 @@ impl ImapType {
                 keep_offline_cache,
             )
         });
-        let connection = ImapConnection::new_connection(
-            &server_conf,
+        let connection = ImapConnection::new(
+            server_conf.clone(),
             format!(
                 "{}-main-conn",
                 uid_store.account_name.as_ref().trim_at_boundary(25),
@@ -1508,8 +1510,8 @@ impl ImapType {
 
     #[expect(clippy::print_stdout)]
     pub fn shell(&self) {
-        let mut conn = ImapConnection::new_connection(
-            &self.server_conf,
+        let mut conn = ImapConnection::new(
+            self.server_conf.clone(),
             format!(
                 "{}-shell-conn",
                 self.uid_store.account_name.as_ref().trim_at_boundary(25),
@@ -1581,6 +1583,7 @@ impl ImapType {
         let mut res = Vec::with_capacity(8 * 1024);
         let mut conn = connection.lock().await?;
         let has_list_status: bool = conn
+            .state
             .uid_store
             .capabilities
             .lock()
