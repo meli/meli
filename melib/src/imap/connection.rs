@@ -167,7 +167,7 @@ pub struct ImapStream {
     pub cmd_id: Saturating<usize>,
     pub last_cmd: String,
     pub id: Cow<'static, str>,
-    pub stream: Async<Connection>,
+    pub inner: Async<Connection>,
     pub protocol: ImapProtocol,
     pub current_mailbox: MailboxSelection,
     pub timeout: Option<Duration>,
@@ -388,7 +388,7 @@ impl ImapStream {
             .value_with_timeout(server_conf.timeout.unwrap_or(Duration::from_millis(100)))
             .await?;
 
-        let stream = if server_conf.use_tls {
+        let inner = if server_conf.use_tls {
             if send_state_changes {
                 (uid_store.event_consumer)(
                     uid_store.account_hash,
@@ -522,7 +522,7 @@ impl ImapStream {
                     .with_id(format!("imap-{}", uid_store.account_name))
             })?
         };
-        if let Err(err) = stream
+        if let Err(err) = inner
             .get_ref()
             .set_keepalive(Some(Duration::new(60 * 35, 0)))
         {
@@ -533,7 +533,7 @@ impl ImapStream {
             cmd_id: Saturating(1),
             last_cmd: String::with_capacity(128),
             id,
-            stream,
+            inner,
             protocol: server_conf.protocol,
             current_mailbox: MailboxSelection::None,
             timeout: server_conf.timeout,
@@ -728,7 +728,7 @@ impl ImapStream {
             for action in CommandCodec::default().encode(&command) {
                 match action {
                     Fragment::Line { data } => {
-                        self.stream.write_all(&data).await?;
+                        self.inner.write_all(&data).await?;
                     }
                     Fragment::Literal { data, mode } => {
                         // We only need to wait for a continuation request when we are about to
@@ -736,11 +736,11 @@ impl ImapStream {
                         if mode == LiteralMode::Sync {
                             self.wait_for_continuation_request().await?;
                         }
-                        self.stream.write_all(&data).await?;
+                        self.inner.write_all(&data).await?;
                     }
                 }
                 // Note: This is required for compression to work...
-                self.stream.flush().await?;
+                self.inner.flush().await?;
             }
 
             match self.protocol {
@@ -768,18 +768,18 @@ impl ImapStream {
             let command = command.trim();
             match self.protocol {
                 ImapProtocol::IMAP { .. } => {
-                    self.stream.write_all(b"M").await?;
-                    self.stream
+                    self.inner.write_all(b"M").await?;
+                    self.inner
                         .write_all(self.cmd_id.to_string().as_bytes())
                         .await?;
-                    self.stream.write_all(b" ").await?;
+                    self.inner.write_all(b" ").await?;
                 }
                 ImapProtocol::ManageSieve => {}
             }
 
-            self.stream.write_all(command).await?;
-            self.stream.write_all(b"\r\n").await?;
-            self.stream.flush().await?;
+            self.inner.write_all(command).await?;
+            self.inner.write_all(b"\r\n").await?;
+            self.inner.flush().await?;
             match self.protocol {
                 ImapProtocol::IMAP { .. } => {
                     self.last_cmd.clear();
@@ -802,16 +802,16 @@ impl ImapStream {
     }
 
     pub async fn send_literal(&mut self, data: &[u8]) -> Result<()> {
-        self.stream.write_all(data).await?;
-        self.stream.write_all(b"\r\n").await?;
-        self.stream.flush().await?;
+        self.inner.write_all(data).await?;
+        self.inner.write_all(b"\r\n").await?;
+        self.inner.flush().await?;
         Ok(())
     }
 
     pub async fn send_raw(&mut self, raw: &[u8]) -> Result<()> {
-        self.stream.write_all(raw).await?;
-        self.stream.write_all(b"\r\n").await?;
-        self.stream.flush().await?;
+        self.inner.write_all(raw).await?;
+        self.inner.write_all(b"\r\n").await?;
+        self.inner.flush().await?;
         Ok(())
     }
 }
@@ -964,18 +964,18 @@ impl ImapConnection {
                                     cmd_id,
                                     last_cmd,
                                     id,
-                                    stream,
+                                    inner,
                                     protocol,
                                     current_mailbox,
                                     timeout,
                                     preauthed,
                                 } = std::mem::replace(&mut self.stream, Err(Error::new("")))?;
-                                let stream = stream.into_inner()?;
+                                let inner = Async::new(inner.into_inner()?.deflate())?;
                                 self.stream = Ok(ImapStream {
                                     cmd_id,
                                     last_cmd,
                                     id,
-                                    stream: Async::new(stream.deflate())?,
+                                    inner,
                                     protocol,
                                     current_mailbox,
                                     timeout,
@@ -1911,7 +1911,7 @@ async fn read(
         }
         return Some(retval);
     }
-    match conn.stream.as_mut().unwrap().stream.read(buf).await {
+    match conn.stream.as_mut().unwrap().inner.read(buf).await {
         Ok(0) => {
             *break_flag = true;
         }
