@@ -78,7 +78,7 @@ use crate::{
     text::Truncate as _,
     utils::{
         connections::{std_net::connect as tcp_stream_connect, Connection},
-        futures::timeout,
+        futures::timeout as timeout_fn,
     },
     LogLevel,
 };
@@ -269,10 +269,10 @@ impl ConnectionMutex {
 
     #[inline]
     pub async fn lock(&self) -> Result<ConnectionMutexGuard<'_>> {
-        let timeout_dur = self.uid_store.timeout;
+        let timeout = self.uid_store.timeout;
         if !self.use_connection_pool {
             return Ok(ConnectionMutexGuard::Main(
-                timeout(timeout_dur, self.inner.lock()).await?,
+                timeout_fn(timeout, self.inner.lock()).await?,
             ));
         }
         // Fast check if main connection is available.
@@ -289,7 +289,7 @@ impl ConnectionMutex {
                 // has not been immediately available.
                 smol::Timer::after(dur / 4).await;
             }
-            let mut guard = timeout(mutex.uid_store.timeout, mutex.pool[i].lock()).await?;
+            let mut guard = timeout_fn(mutex.uid_store.timeout, mutex.pool[i].lock()).await?;
             if guard.is_none() {
                 let mut new_pool_entry = ImapConnection::new_connection(
                     &mutex.server_conf,
@@ -297,7 +297,8 @@ impl ConnectionMutex {
                     mutex.uid_store.clone(),
                     false,
                 );
-                if let Err(err) = timeout(mutex.uid_store.timeout, new_pool_entry.connect()).await?
+                if let Err(err) =
+                    timeout_fn(mutex.uid_store.timeout, new_pool_entry.connect()).await?
                 {
                     log::trace!(
                         "{} Creation of new connection for connection pool failed: {}",
@@ -325,7 +326,7 @@ impl ConnectionMutex {
         }
 
         let main_fut = async {
-            timeout(timeout_dur, self.inner.lock())
+            timeout_fn(timeout, self.inner.lock())
                 .await
                 .map(ConnectionMutexGuard::Main)
         };
@@ -668,7 +669,7 @@ impl ImapStream {
         ret.clear();
         let mut last_line_idx: usize = 0;
         loop {
-            match timeout(self.timeout, self.stream.read(&mut buf)).await? {
+            match timeout_fn(self.timeout, self.inner.read(&mut buf)).await? {
                 Ok(0) => break,
                 Ok(b) => {
                     ret.extend_from_slice(&buf[0..b]);
@@ -717,7 +718,7 @@ impl ImapStream {
     }
 
     pub async fn send_command(&mut self, body: CommandBody<'_>) -> Result<usize> {
-        timeout(self.timeout, async {
+        timeout_fn(self.timeout, async {
             let command = {
                 let tag = Tag::unvalidated(format!("M{}", self.cmd_id));
 
@@ -763,7 +764,7 @@ impl ImapStream {
     }
 
     pub async fn send_command_raw(&mut self, command: &[u8]) -> Result<usize> {
-        timeout(self.timeout, async move {
+        timeout_fn(self.timeout, async move {
             let command = command.trim();
             match self.protocol {
                 ImapProtocol::IMAP { .. } => {
@@ -1933,7 +1934,7 @@ async fn read(
 /// `MailBackend` methods.
 impl ImapConnection {
     pub async fn refresh(&mut self, mailbox_hash: MailboxHash) -> Result<()> {
-        let mailbox = timeout(self.uid_store.timeout, self.uid_store.mailboxes.lock())
+        let mailbox = timeout_fn(self.uid_store.timeout, self.uid_store.mailboxes.lock())
             .await?
             .get(&mailbox_hash)
             .cloned()
@@ -1946,12 +1947,12 @@ impl ImapConnection {
 
     pub async fn is_online(&mut self) -> Result<()> {
         imap_log!(trace, self, "is_online");
-        let timeout_dur = self.uid_store.timeout;
-        match timeout(timeout_dur, self.connect()).await {
+        let timeout = self.uid_store.timeout;
+        match timeout_fn(timeout, self.connect()).await {
             Ok(Ok(())) => Ok(()),
             Err(err) | Ok(Err(err)) => {
                 self.stream = Err(err.clone());
-                timeout(timeout_dur, self.connect()).await?
+                timeout_fn(timeout, self.connect()).await?
             }
         }
     }
