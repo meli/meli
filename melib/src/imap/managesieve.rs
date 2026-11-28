@@ -134,11 +134,11 @@ impl ManageSieveConnection {
         self.inner
             .send_raw(format!("Putscript {{{len}+}}", len = script_name.len()).as_bytes())
             .await?;
-        self.inner.send_literal(script_name).await?;
+        self.inner.send_raw(script_name).await?;
         self.inner
             .send_raw(format!(" {{{len}+}}", len = script.len()).as_bytes())
             .await?;
-        self.inner.send_literal(script).await?;
+        self.inner.send_raw(script).await?;
         self.inner
             .stream
             .as_mut()?
@@ -179,7 +179,7 @@ impl ManageSieveConnection {
         self.inner
             .send_raw(format!("Checkscript {{{len}+}}", len = script.len()).as_bytes())
             .await?;
-        self.inner.send_literal(script).await?;
+        self.inner.send_raw(script).await?;
         self.inner
             .stream
             .as_mut()?
@@ -202,7 +202,7 @@ impl ManageSieveConnection {
         self.inner
             .send_raw(format!("Setactive {{{len}+}}", len = script_name.len()).as_bytes())
             .await?;
-        self.inner.send_literal(script_name).await?;
+        self.inner.send_raw(script_name).await?;
         self.inner
             .stream
             .as_mut()?
@@ -225,7 +225,7 @@ impl ManageSieveConnection {
         self.inner
             .send_raw(format!("Getscript {{{len}+}}", len = script_name.len()).as_bytes())
             .await?;
-        self.inner.send_literal(script_name).await?;
+        self.inner.send_raw(script_name).await?;
         self.inner
             .stream
             .as_mut()?
@@ -251,7 +251,7 @@ impl ManageSieveConnection {
         self.inner
             .send_raw(format!("Deletescript {{{len}+}}", len = script_name.len()).as_bytes())
             .await?;
-        self.inner.send_literal(script_name).await?;
+        self.inner.send_raw(script_name).await?;
         self.inner
             .stream
             .as_mut()?
@@ -278,11 +278,13 @@ impl ManageSieveConnection {
 }
 
 pub mod parser {
+    use std::str::FromStr as _;
+
     use nom::{
         branch::alt,
         bytes::complete::{is_not, tag, tag_no_case},
-        character::complete::crlf,
-        combinator::{iterator, map, opt},
+        character::complete::{crlf, digit1},
+        combinator::{iterator, map, map_res, opt},
         multi::separated_list1,
         sequence::{delimited, pair, preceded, separated_pair, terminated},
     };
@@ -318,7 +320,35 @@ pub mod parser {
     }
 
     pub fn string_token(input: &[u8]) -> IResult<&[u8], &[u8]> {
-        crate::imap::protocol_parser::string_token(input)
+        // Read a literal ie a byte sequence prefixed with a tag containing its length
+        // delimited in {}s
+        fn literal(input: &[u8]) -> IResult<&[u8], &[u8]> {
+            nom::multi::length_data(delimited(
+                tag("{"),
+                map_res(digit1, |s| {
+                    usize::from_str(unsafe { std::str::from_utf8_unchecked(s) })
+                }),
+                tag("}\r\n"),
+            ))(input)
+        }
+        if let Ok((r, o)) = literal(input) {
+            return Ok((r, o));
+        }
+        if input.is_empty() || input[0] != b'"' {
+            return Err(nom::Err::Error((input, "string_token(): EOF").into()));
+        }
+
+        let mut i = 1;
+        while i < input.len() {
+            if input[i] == b'\"' && input[i - 1] != b'\\' {
+                return Ok((&input[i + 1..], &input[1..i]));
+            }
+            i += 1;
+        }
+
+        Err(nom::Err::Error(
+            (input, "string_token(): not a quoted phrase").into(),
+        ))
     }
 
     // *(sieve-name [SP "ACTIVE"] CRLF)

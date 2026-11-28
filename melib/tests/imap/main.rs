@@ -55,7 +55,7 @@ pub mod server {
     use melib::{
         backends::prelude::*,
         email::{parser::BytesExt as _, Mail},
-        imap::*,
+        imap::{protocol::ImapLineSplit as _, *},
         utils::connections::Connection,
     };
     use smol::Async;
@@ -345,7 +345,13 @@ pub mod server {
             }
         }
 
-        pub fn spawn(self) -> std::thread::JoinHandle<()> {
+        pub fn spawn(
+            self,
+        ) -> std::thread::JoinHandle<(
+            std::net::SocketAddr,
+            Arc<Mutex<ServerState>>,
+            ImapServerConfig,
+        )> {
             struct StreamHandle {
                 join_handle: std::thread::JoinHandle<()>,
                 sender: UnboundedSender<StreamEvent>,
@@ -360,6 +366,7 @@ pub mod server {
                         mut config,
                     } = self;
 
+                    let local_addr = listener.as_ref().local_addr().unwrap();
                     let mut streams: HashMap<usize, StreamHandle> = HashMap::new();
                     let mut queue = VecDeque::new();
                     #[derive(Debug)]
@@ -547,6 +554,7 @@ pub mod server {
                     for handle in streams.into_values() {
                         handle.join_handle.join().unwrap();
                     }
+                    (local_addr, state, config)
                 })
             })
         }
@@ -1368,38 +1376,53 @@ pub mod server {
                             macro_or_item_names,
                             modifiers: _,
                             uid: false,
-                        } if macro_or_item_names == melib::imap::email::common_attributes().1 => {
+                        } if macro_or_item_names == melib::imap::email::common_data_items() => {
                             if !session_state.is_selected() {
                                 responses.push(Response::Status(
                                     Status::bad(Some(id), None, "no mailbox is selected").unwrap(),
                                 ));
                             } else {
-                                let largest = state.lock().unwrap().envelopes.len() as u32 + 1;
-                                'msn_fetch: for msn in
-                                    sequence_set.iter(largest.try_into().unwrap())
-                                {
-                                    let Some((uid, mail)) = state
-                                        .lock()
-                                        .unwrap()
-                                        .envelopes
-                                        .get_index(msn.get().saturating_sub(1) as usize)
-                                        .map(|(u, m)| (*u, m.clone()))
-                                    else {
-                                        continue 'msn_fetch;
-                                    };
-                                    let references = mail.as_body_peek_references();
-                                    responses.push(Response::Data(Data::Fetch {
-                                        seq: msn,
-                                        items: vec![
-                                            MessageDataItem::Uid(uid),
-                                            MessageDataItem::Flags(mail.as_flags()),
-                                            MessageDataItem::Envelope(mail.as_envelope()),
-                                            MessageDataItem::BodyStructure(mail.as_bodystructure()),
-                                            references,
-                                        ]
-                                        .try_into()
-                                        .unwrap(),
-                                    }));
+                                let largest = state.lock().unwrap().envelopes.len() as u32;
+                                if largest > 0 {
+                                    assert_eq!(
+                                        largest as usize,
+                                        self.msn_map.exists().unwrap().get() as usize
+                                            + untagged
+                                                .iter()
+                                                .filter(|u| matches!(u, Untagged::Expunge(_)))
+                                                .count(),
+                                        "envelopes = {:?} msn_map = {:?}",
+                                        state.lock().unwrap().envelopes,
+                                        self.msn_map
+                                    );
+                                }
+                                if let Ok(largest) = largest.try_into() {
+                                    'msn_fetch: for msn in sequence_set.iter(largest) {
+                                        let Some((uid, mail)) = state
+                                            .lock()
+                                            .unwrap()
+                                            .envelopes
+                                            .get_index(msn.get().saturating_sub(1) as usize)
+                                            .map(|(u, m)| (*u, m.clone()))
+                                        else {
+                                            continue 'msn_fetch;
+                                        };
+                                        let references = mail.as_body_peek_references();
+                                        responses.push(Response::Data(Data::Fetch {
+                                            seq: msn,
+                                            items: vec![
+                                                MessageDataItem::Uid(uid),
+                                                MessageDataItem::Flags(mail.as_flags()),
+                                                MessageDataItem::Envelope(mail.as_envelope()),
+                                                MessageDataItem::BodyStructure(
+                                                    mail.as_bodystructure(),
+                                                ),
+                                                references,
+                                            ]
+                                            .try_into()
+                                            .unwrap(),
+                                        }));
+                                    }
                                 }
                                 responses.push(Response::Status(
                                     Status::ok(Some(id), None, "FETCH completed").unwrap(),
@@ -1429,7 +1452,7 @@ pub mod server {
                                             continue 'uid_fetch_flags;
                                         };
                                         responses.push(Response::Data(Data::Fetch {
-                                            seq: uid,
+                                            seq: *self.msn_map.get(&uid).unwrap(),
                                             items: vec![
                                                 MessageDataItem::Uid(uid),
                                                 MessageDataItem::Flags(mail.as_flags()),
@@ -1449,7 +1472,7 @@ pub mod server {
                             macro_or_item_names,
                             modifiers: _,
                             uid: true,
-                        } if macro_or_item_names == melib::imap::email::common_attributes().1 => {
+                        } if macro_or_item_names == melib::imap::email::common_data_items() => {
                             if !session_state.is_selected() {
                                 responses.push(Response::Status(
                                     Status::bad(Some(id), None, "no mailbox is selected").unwrap(),
@@ -1466,7 +1489,7 @@ pub mod server {
                                         };
                                         let references = mail.as_body_peek_references();
                                         responses.push(Response::Data(Data::Fetch {
-                                            seq: uid,
+                                            seq: *self.msn_map.get(&uid).unwrap(),
                                             items: vec![
                                                 MessageDataItem::Uid(uid),
                                                 MessageDataItem::Flags(mail.as_flags()),
@@ -2433,6 +2456,281 @@ hello world 3.
                         };
                         assert_eq!(*env_hash, deleted_hash);
                     }
+                }
+            }
+            // Reset UIDVALIDITY, and check that cache is ignored
+            {
+                let mut state_lck = server_state.lock().unwrap();
+                state_lck.envelopes.clear();
+                state_lck
+                    .envelopes
+                    .insert(UID::new(17).unwrap(), new_mail.clone());
+                state_lck
+                    .envelopes
+                    .insert(UID::new(18).unwrap(), new_mail_2.clone());
+                state_lck
+                    .envelopes
+                    .insert(UID::new(20).unwrap(), new_mail_3.clone());
+                state_lck.next_uid = UID::new(21).unwrap();
+                state_lck.uidvalidity = ONE.saturating_add(1);
+            }
+            {
+                let backend_event_queue = Arc::new(Mutex::new(VecDeque::with_capacity(16)));
+                let backend_event_consumer = {
+                    let backend_event_queue = Arc::clone(&backend_event_queue);
+
+                    BackendEventConsumer::new(Arc::new(move |ah, be| {
+                        log::debug!("BackendEventConsumer: ah {ah:?} be {be:?}");
+                        backend_event_queue.lock().unwrap().push_back((ah, be));
+                    }))
+                };
+                let mut imap =
+                    ImapType::new(&account_conf, Default::default(), backend_event_consumer)
+                        .unwrap();
+                imap.is_online().unwrap().await.unwrap();
+                let mailboxes = imap.mailboxes().unwrap().await.unwrap();
+                let inbox_hash = *mailboxes.keys().next().unwrap();
+
+                {
+                    let mut fetch_fut = imap.fetch(inbox_hash).unwrap().into_future();
+                    let mut envelopes: Vec<Envelope> = vec![];
+                    loop {
+                        let (envs, rest) = fetch_fut.await;
+                        let Some(envs) = envs else {
+                            break;
+                        };
+                        envelopes.extend(envs.unwrap());
+
+                        fetch_fut = rest.into_future();
+                    }
+                    {
+                        let mailbox = imap.uid_store.mailboxes.lock().await;
+                        let counters = mailbox.values().next().unwrap().counters.lock().unwrap();
+                        assert_eq!(counters.total.len(), 3);
+                        assert_eq!(counters.unseen.len(), 3);
+                    }
+                    envelopes.sort_by_key(|env| env.date());
+                    // Check if cache is enabled, otherwise this test is pointless
+                    let has_cache = imap.uid_store.offline_cache.lock().unwrap().is_some();
+                    if has_cache {
+                        for env in &mut envelopes {
+                            env.set_hash(EnvelopeHash(0));
+                        }
+                        let mut expected = vec![
+                            new_mail.envelope.clone(),
+                            new_mail_2.envelope.clone(),
+                            new_mail_3.envelope.clone(),
+                        ];
+                        for env in &mut expected {
+                            env.set_hash(EnvelopeHash(0));
+                        }
+                        assert_eq!(envelopes, expected);
+
+                        let backend_events = backend_event_queue
+                            .lock()
+                            .unwrap()
+                            .drain(..)
+                            .filter_map(|(_, be)| {
+                                if matches!(be, BackendEvent::Refresh(_)) {
+                                    Some(be)
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect::<Vec<_>>();
+                        assert_eq!(backend_events.len(), 0, "{backend_events:?}");
+                    }
+                }
+            }
+            server_sender.unbounded_send(ServerEvent::Quit).unwrap();
+            imap_server_handle.join().unwrap();
+        };
+        std::thread::spawn(move || {
+            block_on(fut);
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test_fork::fork]
+    #[test]
+    #[ignore = "sets up a local server on a random port"]
+    /// Test that reconnecting works
+    fn test_imap_reconnect() {
+        // $ date -R -u -r 0
+        let new_mail = Mail::new(
+            br#"From: "some name" <some@example.com>
+To: "me" <myself@example.com>
+Date: Thu, 01 Jan 1970 00:00:00 +0000
+Cc:
+Subject: RE: your e-mail
+Message-ID: <h2g7f.z0gy2pgaen5m@example.com>
+Content-Type: text/plain
+
+hello world.
+"#
+            .to_vec(),
+            None,
+        )
+        .unwrap();
+        let new_mail_2 = Mail::new(
+            br#"From: "some name" <some@example.com>
+To: "me" <myself@example.com>
+Cc:
+Date: Thu, 01 Jan 1970 00:00:01 +0000
+Subject: RE: your e-mail 2
+Message-ID: <h2g7f.z0gy2pgaen6m@example.com>
+Content-Type: text/plain
+
+hello world 2.
+"#
+            .to_vec(),
+            None,
+        )
+        .unwrap();
+        let new_mail_3 = Mail::new(
+            br#"From: "some name" <some@example.com>
+To: "me" <myself@example.com>
+Cc:
+Date: Thu, 01 Jan 1970 00:00:02 +0000
+Subject: RE: your e-mail 3
+Message-ID: <h2g7f.z0gy2pgaen7m@example.com>
+Content-Type: text/plain
+
+hello world 3.
+"#
+            .to_vec(),
+            None,
+        )
+        .unwrap();
+        let ImapTest {
+            _logger,
+            _temp_dir,
+            server_state: _,
+            mut server_sender,
+            account_conf,
+            imap_server,
+        } = setup(vec![
+            new_mail.clone(),
+            new_mail_2.clone(),
+            new_mail_3.clone(),
+        ]);
+
+        let mut imap_server_handle = imap_server.spawn();
+
+        let fut = async move {
+            // Do initial fetch, verify that we see those 3 e-mails.
+            {
+                let backend_event_queue = Arc::new(Mutex::new(VecDeque::with_capacity(16)));
+                let backend_event_consumer = {
+                    let backend_event_queue = Arc::clone(&backend_event_queue);
+
+                    BackendEventConsumer::new(Arc::new(move |ah, be| {
+                        log::debug!("BackendEventConsumer: ah {ah:?} be {be:?}");
+                        backend_event_queue.lock().unwrap().push_back((ah, be));
+                    }))
+                };
+
+                let mut imap =
+                    ImapType::new(&account_conf, Default::default(), backend_event_consumer)
+                        .unwrap();
+                imap.is_online().unwrap().await.unwrap();
+                let mailboxes = imap.mailboxes().unwrap().await.unwrap();
+                let inbox_hash = *mailboxes.keys().next().unwrap();
+
+                {
+                    let mut fetch_fut = imap.fetch(inbox_hash).unwrap().into_future();
+                    let mut envelopes: Vec<Envelope> = vec![];
+                    loop {
+                        let (envs, rest) = fetch_fut.await;
+                        let Some(envs) = envs else {
+                            break;
+                        };
+                        envelopes.extend(envs.unwrap());
+
+                        fetch_fut = rest.into_future();
+                    }
+                    {
+                        let mailbox = imap.uid_store.mailboxes.lock().await;
+                        let counters = mailbox.values().next().unwrap().counters.lock().unwrap();
+                        assert_eq!(counters.total.len(), 3);
+                        assert_eq!(counters.unseen.len(), 3);
+                    }
+                    envelopes.sort_by_key(|env| env.date());
+                    imap.delete_messages(envelopes[0].hash.into(), inbox_hash)
+                        .unwrap()
+                        .await
+                        .unwrap();
+                    for env in &mut envelopes {
+                        env.set_hash(EnvelopeHash(0));
+                    }
+                    let mut expected = vec![
+                        new_mail.envelope.clone(),
+                        new_mail_2.envelope.clone(),
+                        new_mail_3.envelope.clone(),
+                    ];
+                    for env in &mut expected {
+                        env.set_hash(EnvelopeHash(0));
+                    }
+                    assert_eq!(envelopes, expected);
+                }
+                {
+                    let mailbox = imap.uid_store.mailboxes.lock().await;
+                    let counters = mailbox.values().next().unwrap().counters.lock().unwrap();
+                    assert_eq!(counters.total.len(), 2);
+                    assert_eq!(counters.unseen.len(), 2);
+                }
+                {
+                    let backend_events = backend_event_queue
+                        .lock()
+                        .unwrap()
+                        .drain(..)
+                        .filter_map(|(_, be)| {
+                            if matches!(be, BackendEvent::Refresh(_)) {
+                                Some(be)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(backend_events.len(), 1, "{backend_events:?}");
+                }
+                {
+                    // Simulate server disconnection
+                    let (local_addr, state, config) = {
+                        server_sender.unbounded_send(ServerEvent::Quit).unwrap();
+                        imap_server_handle.join().unwrap()
+                    };
+                    imap.refresh(inbox_hash).unwrap().await.unwrap_err();
+                    imap.is_online().unwrap().await.unwrap_err();
+                    let (command_sender, command_receiver) = unbounded();
+                    server_sender = command_sender.clone();
+                    imap_server_handle = ImapServer {
+                        listener: {
+                            let listener = TcpListener::bind(local_addr).unwrap();
+                            smol::Async::new(listener).unwrap()
+                        },
+                        command_sender,
+                        command_receiver,
+                        state,
+                        config,
+                    }
+                    .spawn();
+                    imap.is_online().unwrap().await.unwrap();
+                    imap.refresh(inbox_hash).unwrap().await.unwrap();
+                    let backend_events = backend_event_queue
+                        .lock()
+                        .unwrap()
+                        .drain(..)
+                        .filter_map(|(_, be)| {
+                            if matches!(be, BackendEvent::Refresh(_)) {
+                                Some(be)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(backend_events.len(), 0, "{backend_events:?}");
                 }
             }
             server_sender.unbounded_send(ServerEvent::Quit).unwrap();

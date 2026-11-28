@@ -20,10 +20,7 @@
 //
 // SPDX-License-Identifier: EUPL-1.2 OR GPL-3.0-or-later
 
-use std::{
-    collections::BTreeSet,
-    sync::{atomic::Ordering, Arc},
-};
+use std::{collections::HashSet, sync::Arc};
 
 use imap_codec::imap_types::{
     command::CommandBody,
@@ -31,11 +28,11 @@ use imap_codec::imap_types::{
 };
 
 use crate::{
-    backends::{MailboxHash, TagHash},
+    backends::{MailboxHash, RefreshEventKind},
     email::{Envelope, EnvelopeHash},
-    error::{Result, ResultIntoError as _},
+    error::{ErrorKind, Result, ResultIntoError as _},
     imap::{
-        connection::ConnectionMutex, generate_envelope_hash, protocol_parser, FetchResponse,
+        connection::ConnectionMutex, email::generate_envelope_hash, sync::cache::CachedState,
         ImapCache as _, ImapConnection, SelectResponse, UIDStore, UID,
     },
 };
@@ -48,6 +45,7 @@ pub enum FetchStage {
     FromCache {
         max_uid: UID,
         batch: usize,
+        cached_state: CachedState,
     },
     ResyncCache,
     FreshFetch {
@@ -64,7 +62,6 @@ pub struct FetchState {
     pub uid_store: Arc<UIDStore>,
     pub batch_size: UID,
     pub cache_batch_size: UID,
-    pub response: Vec<u8>,
 }
 
 impl FetchState {
@@ -87,16 +84,27 @@ impl FetchState {
                         return Ok(Vec::new());
                     }
                     self.stage = FetchStage::FreshFetch {
-                        max_uid: select_response.uidnext,
+                        max_uid: select_response.uidnext.unwrap_or(UID::MAX),
                     };
                     continue;
                 }
                 FetchStage::InitialCache => {
+                    let mailbox_hash = self.mailbox_hash;
+                    let Some(cached_state) = self
+                        .uid_store
+                        .cached_states
+                        .lock()
+                        .unwrap()
+                        .remove(&mailbox_hash)
+                    else {
+                        self.stage = FetchStage::InitialFresh;
+                        continue;
+                    };
                     let select_response = self
                         .connection
                         .lock()
                         .await?
-                        .select_mailbox(self.mailbox_hash, &mut self.response, false)
+                        .select_mailbox(self.mailbox_hash, false)
                         .await?;
                     if let Err(err) = self
                         .uid_store
@@ -107,36 +115,22 @@ impl FetchState {
                     {
                         (self.uid_store.event_consumer)(self.uid_store.account_hash, err.into());
                     }
-                    match self.lastseenuid() {
-                        Ok(Some(max_uid)) => {
-                            self.stage = FetchStage::FromCache { max_uid, batch: 0 };
-                            continue;
-                        }
-                        Ok(None) => {}
-                        Err(err) => {
-                            imap_log!(
-                                error,
-                                self.connection.lock().await?,
-                                "IMAP cache error: could not fetch cache for {}. Reason: {}",
-                                self.uid_store.account_name,
-                                err
-                            );
-                            // Try resetting the database
-                            if let Err(err) = self.uid_store.reset() {
-                                imap_log!(
-                                    error,
-                                    self.connection.lock().await?,
-                                    "IMAP cache error: could not reset cache for {}. Reason: {}",
-                                    self.uid_store.account_name,
-                                    err
-                                );
-                            }
-                        }
+                    if select_response.uidvalidity != Some(cached_state.cached_uidvalidity) {
+                        self.stage = FetchStage::InitialFresh;
+                        continue;
                     }
-                    self.stage = FetchStage::InitialFresh;
+                    self.stage = FetchStage::FromCache {
+                        max_uid: cached_state.lastseenuid,
+                        batch: 0,
+                        cached_state,
+                    };
                     continue;
                 }
-                FetchStage::FromCache { max_uid, batch } => {
+                FetchStage::FromCache {
+                    max_uid,
+                    batch,
+                    cached_state,
+                } => {
                     let cache_batch_size = if batch == 0 {
                         UID::new(500).unwrap()
                     } else {
@@ -152,6 +146,7 @@ impl FetchState {
                                 Some(new_max_uid) => FetchStage::FromCache {
                                     max_uid: new_max_uid,
                                     batch: batch + 1,
+                                    cached_state,
                                 },
                             };
                             let counters = {
@@ -179,7 +174,7 @@ impl FetchState {
                             if self.stage == FetchStage::Finished {
                                 let mut conn = self.connection.lock().await?;
                                 let mailbox_hash = self.mailbox_hash;
-                                let res = conn.resync(mailbox_hash).await;
+                                let res = conn.resync(mailbox_hash, cached_state).await;
                                 if let Ok(Some(payload)) = res {
                                     let mut counters = counters.lock().unwrap();
                                     counters.unseen.insert_existing_set(
@@ -264,13 +259,11 @@ impl FetchState {
                         ref mut stage,
                         ref connection,
                         mailbox_hash,
-                        ref uid_store,
+                        ref mut uid_store,
                         batch_size,
                         cache_batch_size: _,
-                        ref mut response,
                     } = self;
                     let mailbox_hash = *mailbox_hash;
-                    let mut our_unseen: BTreeSet<EnvelopeHash> = BTreeSet::default();
                     let (mailbox_path, counters, no_select) = {
                         let f = &uid_store.mailboxes.lock().await[&mailbox_hash];
                         (f.imap_path().to_string(), f.counters.clone(), f.no_select)
@@ -283,140 +276,118 @@ impl FetchState {
                     let mut max_uid_left = max_uid;
 
                     let mut envelopes = Vec::with_capacity(batch_size.get() as usize);
-                    conn.examine_mailbox(mailbox_hash, response, false).await?;
-                    let sequence_set = if max_uid_left == ONE {
-                        SequenceSet::from(ONE)
+                    conn.examine_mailbox(mailbox_hash, false).await?;
+                    let (sequence_set, iter_max) = if max_uid_left == ONE {
+                        (SequenceSet::from(ONE), ONE)
                     } else {
                         let min = UID::new(max_uid_left.get().saturating_sub(batch_size.get()))
                             .unwrap_or(ONE);
                         let max = max_uid_left;
                         max_uid_left = min;
 
-                        SequenceSet::from(min..=max)
+                        (SequenceSet::from(min..=max), max)
                     };
-                    let (required_responses, macro_or_item_names) =
-                        crate::imap::email::common_attributes();
-                    conn.send_command(CommandBody::Fetch {
-                        sequence_set,
-                        macro_or_item_names,
-                        uid: true,
-                        modifiers: vec![],
-                    })
-                    .await?;
-                    conn.read_response(response, required_responses)
-                        .await
-                        .chain_err_summary(|| {
-                            format!("Could not parse fetch response for mailbox {mailbox_path}")
-                        })?;
-                    let (_, mut v, _) = protocol_parser::fetch_responses(response)?;
-                    for FetchResponse {
-                        ref uid,
-                        ref mut envelope,
-                        ref mut flags,
-                        raw_fetch_value,
-                        ref references,
-                        ..
-                    } in v.iter_mut()
+                    if conn.state.forward_untagged_responses.is_none() {
+                        conn.state.forward_untagged_responses = Some(vec![]);
+                    }
+                    let tag = conn
+                        .send_command(CommandBody::Fetch {
+                            sequence_set: sequence_set.clone(),
+                            macro_or_item_names: crate::imap::email::common_data_items(),
+                            uid: true,
+                            modifiers: vec![],
+                        })
+                        .await?;
+                    conn.read_response(tag)
+                        .await?
+                        .chain_err_kind(ErrorKind::None)?;
                     {
-                        if uid.is_none() || envelope.is_none() || flags.is_none() {
-                            imap_log!(
-                                trace,
-                                conn,
-                                "BUG? something in fetch is none. UID: {:?}, envelope: {:?} \
-                                 flags: {:?}",
-                                uid,
-                                envelope,
-                                flags
-                            );
-                            imap_log!(
-                                trace,
-                                conn,
-                                "response was: {}",
-                                String::from_utf8_lossy(response)
-                            );
-                            if let Ok(Some(untagged_response)) =
-                                super::protocol_parser::untagged_responses(raw_fetch_value)
-                                    .map(|(_, v, _)| v)
+                        let data_items_lck = uid_store.data_items.lock().unwrap();
+
+                        for uid in sequence_set.iter(iter_max) {
+                            use imap_types::fetch::MessageDataItem;
+
+                            let Some(data_items) = data_items_lck.get(&(mailbox_hash, uid)) else {
+                                continue;
+                            };
+                            let Some(MessageDataItem::Envelope(env_item)) = data_items
+                                .iter()
+                                .find(|i| matches!(i, MessageDataItem::Envelope(_)))
+                            else {
+                                continue;
+                            };
+                            let mut env: Envelope = <Envelope as From<_>>::from(env_item);
+                            env.set_hash(generate_envelope_hash(&mailbox_path, &uid));
+                            if let Some(flags) = data_items.iter().find_map(|i| {
+                                if let MessageDataItem::Flags(f) = i {
+                                    Some(f)
+                                } else {
+                                    None
+                                }
+                            }) {
+                                env.set_flags_from_fetch(flags, uid_store);
+                            }
+                            if let Some(bodystructure) = data_items.iter().find_map(|i| {
+                                if let MessageDataItem::BodyStructure(b) = i {
+                                    Some(b)
+                                } else {
+                                    None
+                                }
+                            }) {
+                                env.set_has_attachments_from_fetch(bodystructure);
+                            }
+                            while let Some(MessageDataItem::BodyExt {
+                                section:
+                                    Some(imap_types::fetch::Section::HeaderFields(None, field_names)),
+                                origin: None,
+                                data,
+                            }) = data_items
+                                .iter()
+                                .find(|i| matches!(i, MessageDataItem::BodyExt { .. }))
                             {
-                                if let Some(ev) = conn.process_untagged(untagged_response).await? {
-                                    conn.add_backend_event(ev);
+                                if env.set_references_from_fetch(field_names.as_ref(), data) {
+                                    break;
                                 }
                             }
-                            continue;
+                            uid_store
+                                .hash_index
+                                .lock()
+                                .unwrap()
+                                .insert(env.hash(), (uid, mailbox_hash));
+                            uid_store
+                                .uid_index
+                                .lock()
+                                .unwrap()
+                                .insert((mailbox_hash, uid), env.hash());
+                            envelopes.push(env);
                         }
-                        let uid = uid.unwrap();
-                        let env = envelope.as_mut().unwrap();
-                        env.set_hash(generate_envelope_hash(&mailbox_path, &uid));
-                        if let Some(value) = references {
-                            env.set_references(value);
-                        }
-                        let mut tag_lck = uid_store.collection.tag_index.write().unwrap();
-                        if let Some((flags, keywords)) = flags {
-                            env.set_flags(*flags);
-                            if !env.is_seen() {
-                                our_unseen.insert(env.hash());
-                            }
-                            for f in keywords {
-                                let hash = TagHash::from_bytes(f.as_bytes());
-                                tag_lck.entry(hash).or_insert_with(|| f.to_string());
-                                env.tags_mut().insert(hash);
-                            }
-                        }
-                    }
-                    {
-                        let mut uid_store = Arc::clone(&self.uid_store);
 
-                        if let Err(err) = uid_store
-                            .insert_envelopes(mailbox_hash, &v)
-                            .chain_err_summary(|| {
-                                format!(
-                                    "Could not save envelopes in cache for mailbox {mailbox_path}"
-                                )
-                            })
-                        {
-                            (uid_store.event_consumer)(uid_store.account_hash, err.into());
+                        drop(data_items_lck);
+                    }
+                    let mut env_hashes = envelopes
+                        .iter()
+                        .map(|env| env.hash())
+                        .collect::<HashSet<_>>();
+                    let mut bevs = vec![];
+                    for ev in conn
+                        .state
+                        .forward_untagged_responses
+                        .take()
+                        .unwrap_or_default()
+                    {
+                        match ev.kind {
+                            RefreshEventKind::Create(env) => {
+                                if env_hashes.insert(env.hash()) {
+                                    envelopes.push(*env);
+                                }
+                            }
+                            _ => bevs.push(ev),
                         }
                     }
+                    if let Ok(bev) = bevs.try_into() {
+                        conn.state.add_backend_event(bev);
+                    }
 
-                    let mut recreate_msn = false;
-                    for f in v {
-                        let FetchResponse {
-                            uid: Some(uid),
-                            message_sequence_number,
-                            envelope: Some(env),
-                            ..
-                        } = f
-                        else {
-                            continue;
-                        };
-                        recreate_msn |= !conn
-                            .state
-                            .msn_index
-                            .entry(mailbox_hash)
-                            .or_default()
-                            .insert(message_sequence_number, uid);
-                        uid_store
-                            .hash_index
-                            .lock()
-                            .unwrap()
-                            .insert(env.hash(), (uid, mailbox_hash));
-                        uid_store
-                            .uid_index
-                            .lock()
-                            .unwrap()
-                            .insert((mailbox_hash, uid), env.hash());
-                        envelopes.push(env);
-                    }
-                    {
-                        let mut counters = counters.lock().unwrap();
-                        counters.unseen.insert_existing_set(our_unseen);
-                        counters.total.insert_existing_set(
-                            envelopes.iter().map(|env| env.hash()).collect::<_>(),
-                        );
-                    }
-                    if recreate_msn {
-                        conn.create_uid_msn_cache(mailbox_hash).await?;
-                    }
                     drop(conn);
                     if max_uid_left == ONE {
                         let mut counters = counters.lock().unwrap();
@@ -477,15 +448,14 @@ impl FetchState {
             ref uid_store,
             batch_size: _,
             cache_batch_size: _,
-            ref mut response,
         } = self;
         let mailbox_hash = *mailbox_hash;
-        if !uid_store.keep_offline_cache.load(Ordering::SeqCst) {
+        if !uid_store.keep_offline_cache() {
             return Ok(None);
         }
         {
             let mut conn = connection.lock().await?;
-            let select_response = conn.select_mailbox(mailbox_hash, response, false).await?;
+            let select_response = conn.select_mailbox(mailbox_hash, false).await?;
             match Self::load_cache(&conn, mailbox_hash, max_uid, batch_size, select_response) {
                 None => Ok(None),
                 Some(Ok(env_hashes)) => {
@@ -501,14 +471,6 @@ impl FetchState {
                 }
                 Some(Err(err)) => Err(err),
             }
-        }
-    }
-
-    fn lastseenuid(&mut self) -> Result<Option<UID>> {
-        let mailbox_hash = self.mailbox_hash;
-        match self.uid_store.lastseenuid(mailbox_hash)? {
-            None => Ok(None),
-            Some(lastseenuid) => Ok(Some(lastseenuid)),
         }
     }
 }

@@ -355,7 +355,7 @@ pub fn tool(path: Option<PathBuf>, opt: ToolOpt) -> Result<()> {
             }
         }
         ToolOpt::ImapShell { ref account } => {
-            use melib::imap::{imap_codec::imap_types::command::CommandBody, RequiredResponses};
+            use melib::imap::imap_codec::imap_types::command::CommandBody;
 
             let (_, account_conf) = get_account(&logger, path, account)?;
             let imap = melib::imap::ImapType::new(
@@ -380,18 +380,17 @@ pub fn tool(path: Option<PathBuf>, opt: ToolOpt) -> Result<()> {
                 .unwrap()
                 .unwrap();
             let mut res = Vec::with_capacity(8 * 1024);
-            futures::executor::block_on(timeout(
+            let tag = futures::executor::block_on(timeout(
                 imap.server_conf.timeout,
                 conn.send_command(CommandBody::Noop),
             ))
             .unwrap()
             .unwrap();
-            futures::executor::block_on(timeout(
-                imap.server_conf.timeout,
-                conn.read_response(&mut res, RequiredResponses::empty()),
-            ))
-            .unwrap()
-            .unwrap();
+            futures::executor::block_on(timeout(imap.server_conf.timeout, conn.read_response(tag)))
+                .unwrap()
+                .unwrap()
+                .chain_err_kind(ErrorKind::None)
+                .unwrap();
 
             let mut input = String::new();
             println!(

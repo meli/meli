@@ -27,7 +27,7 @@ use crate::{
         SpecialUsageMailbox,
     },
     error::*,
-    imap::protocol_parser::SelectResponse,
+    imap::protocol::SelectResponse,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -46,7 +46,7 @@ pub struct ImapMailbox {
 
     pub permissions: Arc<Mutex<MailboxPermissions>>,
     pub counters: Arc<Mutex<MailboxCounters>>,
-    pub warm: Arc<Mutex<bool>>,
+    pub warm: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl ImapMailbox {
@@ -58,13 +58,14 @@ impl ImapMailbox {
     /// this execution
     #[inline(always)]
     pub fn set_warm(&self, new_value: bool) {
-        *self.warm.lock().unwrap() = new_value;
+        self.warm
+            .store(new_value, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Mailbox contents have been fetched at least once during this execution
     #[inline(always)]
     pub fn is_warm(&self) -> bool {
-        *self.warm.lock().unwrap()
+        self.warm.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Mailbox contents have not been fetched at all during this execution

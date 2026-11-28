@@ -20,19 +20,24 @@
  */
 use std::{
     collections::HashMap,
+    num::NonZeroU32,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use imap_codec::imap_types::{command::CommandBody, search::SearchKey};
+use imap_codec::imap_types::{
+    command::CommandBody, core::Atom, response::Capability, search::SearchKey,
+    sequence::SequenceSet,
+};
 
 use crate::{
     backends::prelude::*,
-    error::{ignore_not_found, Error, ErrorKind, Result},
+    error::{Error, ErrorKind, Result},
     imap::{
-        email::common_attributes, generate_envelope_hash, protocol_parser, ConnectionMutex,
-        FetchResponse, ImapBlockingConnection, ImapCache as _, ImapConnection, ImapLineSplit as _,
-        ImapMailbox, RequiredResponses, UIDStore,
+        email::common_data_items,
+        sync::cache::{CachedState, ImapCache as _},
+        ConnectionMutex, ImapBlockingConnection, ImapConnection, ImapLineSplit as _, ImapMailbox,
+        ImapTodo, UIDStore,
     },
     utils::futures::timeout,
 };
@@ -118,10 +123,8 @@ pub fn idle(kit: ImapWatchKit) -> impl futures::stream::Stream<Item = Result<Bac
             }
         };
         let mailbox_hash = mailbox.hash();
-        let mut response = Vec::with_capacity(8 * 1024);
-        let select_response = conn
-            .examine_mailbox(mailbox_hash, &mut response, true)
-            .await?;
+        conn.create_uid_msn_cache(mailbox_hash).await?;
+        let select_response = conn.examine_mailbox(mailbox_hash, true).await?;
         {
             let mut mismatch = false;
             if let Some(uidvalidity) = select_response.uidvalidity {
@@ -149,7 +152,7 @@ pub fn idle(kit: ImapWatchKit) -> impl futures::stream::Stream<Item = Result<Bac
             let mailboxes_lck = timeout(uid_store.timeout, uid_store.mailboxes.lock()).await?;
             mailboxes_lck.clone()
         };
-        conn.send_command(CommandBody::Idle).await?;
+        let mut idle_tag = conn.send_command(CommandBody::Idle).await?;
         let mut blockn = ImapBlockingConnection::from(conn);
         let mut watch = Instant::now();
         let mut events = vec![];
@@ -160,7 +163,7 @@ pub fn idle(kit: ImapWatchKit) -> impl futures::stream::Stream<Item = Result<Bac
                     emitter.emit(ev).await;
                 }
             }
-            let lines = match timeout(Some(_10_MINS), blockn.read_lines()).await {
+            let mut lines = match timeout(Some(_10_MINS), blockn.read_lines()).await {
                 Ok(Some(lines)) => lines,
                 Ok(None) => {
                     log::trace!("IDLE connection dropped: {:?}", blockn.err());
@@ -171,9 +174,10 @@ pub fn idle(kit: ImapWatchKit) -> impl futures::stream::Stream<Item = Result<Bac
                     blockn.conn.send_raw(b"DONE").await?;
                     blockn
                         .conn
-                        .read_response(&mut response, RequiredResponses::empty())
-                        .await?;
-                    blockn.conn.send_command(CommandBody::Idle).await?;
+                        .read_response(idle_tag)
+                        .await?
+                        .chain_err_kind(ErrorKind::None)?;
+                    idle_tag = blockn.conn.send_command(CommandBody::Idle).await?;
                     let mut main_conn_lck = main_conn.lock().await?;
                     main_conn_lck.connect().await?;
                     continue;
@@ -190,6 +194,8 @@ pub fn idle(kit: ImapWatchKit) -> impl futures::stream::Stream<Item = Result<Bac
                 }
                 watch = now;
             }
+            use imap_codec::{decode::Decoder as _, ResponseCodec};
+            let codec = ResponseCodec::new();
             if lines
                 .split_rn()
                 .filter(|l| {
@@ -205,38 +211,102 @@ pub fn idle(kit: ImapWatchKit) -> impl futures::stream::Stream<Item = Result<Bac
                 continue;
             }
             {
+                blockn.conn.state.forward_untagged_responses = Some(vec![]);
                 blockn.conn.send_raw(b"DONE").await?;
                 blockn
                     .conn
-                    .read_response(&mut response, RequiredResponses::UNTAGGED)
-                    .await?;
-                blockn.conn.state.forward_untagged_responses = Some(vec![]);
-                for l in lines.split_rn().chain(response.split_rn()) {
-                    log::trace!("process_untagged {:?}", String::from_utf8_lossy(l));
-                    if l.starts_with(b"+ ")
-                        || l.starts_with(b"* ok")
-                        || l.starts_with(b"* ok")
-                        || l.starts_with(b"* Ok")
-                        || l.starts_with(b"* OK")
-                    {
-                        continue;
+                    .read_response(idle_tag)
+                    .await?
+                    .chain_err_kind(ErrorKind::None)?;
+                log::trace!("lines from IDLE: {:?}", String::from_utf8_lossy(&lines));
+                while !lines.is_empty() {
+                    use imap_types::response::{Response, Status};
+                    log::trace!("decoding : {:?}", String::from_utf8_lossy(&lines));
+                    match codec.decode(&lines) {
+                        Ok((rest, response)) => {
+                            match response {
+                                Response::CommandContinuationRequest(_) => {}
+                                Response::Data(data) => {
+                                    blockn.conn.state.process(data).await?;
+                                }
+                                Response::Status(Status::Untagged(status)) => {
+                                    blockn
+                                        .conn
+                                        .state
+                                        .process_code(status.code.as_ref(), &status.text)
+                                        .await?;
+                                }
+                                Response::Status(Status::Bye(bye)) => {
+                                    return Err(
+                                        Error::new("Disconnected").set_details(format!("{bye:?}"))
+                                    );
+                                }
+                                Response::Status(Status::Tagged(_)) => {
+                                    unreachable!();
+                                }
+                            };
+                            let until = lines.len() - rest.len();
+                            lines.drain(..until);
+                        }
+                        Err(imap_codec::decode::ResponseDecodeError::Incomplete) => {
+                            break;
+                        }
+                        Err(other) => {
+                            log::debug!("{other:?}");
+                            return Err(Error::new("Disconnected").set_details(format!(
+                                "Got unexpected error while decoding IDLE response {lines}: \
+                                 {other:?}",
+                                lines = String::from_utf8_lossy(&lines)
+                            )));
+                        }
                     }
-                    if let Ok(Some(untagged_response)) =
-                        super::protocol_parser::untagged_responses(l).map(|(_, v, _)| v)
-                    {
-                        if let Some(ev) = blockn.conn.process_untagged(untagged_response).await? {
-                            events.push(ev);
+                }
+                if let Some((mailbox_hash, true)) =
+                    blockn.conn.state.current_mailbox.mailbox_hash().map(|h| {
+                        (
+                            h,
+                            blockn
+                                .conn
+                                .state
+                                .msn_index
+                                .entry(*h)
+                                .or_default()
+                                .needs_refresh(),
+                        )
+                    })
+                {
+                    let mailbox_hash = *mailbox_hash;
+                    blockn
+                        .conn
+                        .state
+                        .todos
+                        .push_back(ImapTodo::RefreshMsn { mailbox_hash });
+                }
+                while let Some(todo) = blockn.conn.state.todos.pop_front() {
+                    match todo {
+                        ImapTodo::RefreshMsn { mailbox_hash } => {
+                            blockn.conn.create_uid_msn_cache(mailbox_hash).await?;
+                        }
+                        ImapTodo::Exists {
+                            mailbox_hash,
+                            exists,
+                        } => {
+                            if let Some(event) =
+                                blockn.conn.process_exists(mailbox_hash, exists).await?
+                            {
+                                events.push(event);
+                            }
                         }
                     }
                 }
                 if let Some(untagged_responses) =
                     blockn.conn.state.forward_untagged_responses.take()
                 {
-                    for ev in untagged_responses {
-                        events.push(ev);
+                    if let Ok(bev) = untagged_responses.try_into() {
+                        events.push(bev);
                     }
                 }
-                blockn.conn.send_command(CommandBody::Idle).await?;
+                idle_tag = blockn.conn.send_command(CommandBody::Idle).await?;
             }
         }
     })
@@ -246,13 +316,43 @@ pub async fn examine_updates(
     mailbox: ImapMailbox,
     conn: &mut ImapConnection,
 ) -> Result<Option<BackendEvent>> {
+    fn runtime_cached_state(
+        conn: &ImapConnection,
+        mailbox_hash: &MailboxHash,
+    ) -> Option<CachedState> {
+        Some(CachedState {
+            cached_uidvalidity: *conn
+                .state
+                .uid_store
+                .uidvalidity
+                .lock()
+                .unwrap()
+                .get(mailbox_hash)?,
+            lastseenuid: *conn.state.msn_index.get(mailbox_hash)?.values().last()?,
+            cached_highestmodseq: conn
+                .state
+                .uid_store
+                .highestmodseqs
+                .lock()
+                .unwrap()
+                .get(mailbox_hash)
+                .copied(),
+        })
+    }
     if mailbox.no_select {
         return Ok(None);
     }
     let mailbox_hash = mailbox.hash();
+    let Some(cached_state) = (match conn.state.uid_store.mailbox_state(mailbox_hash) {
+        Ok(Some(v)) => Some(v),
+        _ => runtime_cached_state(conn, &mailbox_hash),
+    }) else {
+        return Ok(None);
+    };
     log::trace!("examining mailbox {} {}", mailbox_hash, mailbox.path());
-    if let Some(new_envelopes) = conn.resync(mailbox_hash).await? {
-        Ok(new_envelopes
+    let select_response = conn.init_mailbox(mailbox_hash).await?;
+    if let Some(new_envelopes) = conn.resync(mailbox_hash, cached_state).await? {
+        return Ok(new_envelopes
             .into_iter()
             .map(|env| RefreshEvent {
                 mailbox_hash,
@@ -261,245 +361,120 @@ pub async fn examine_updates(
             })
             .collect::<Vec<_>>()
             .try_into()
-            .ok())
-    } else {
-        let mut response = Vec::with_capacity(8 * 1024);
-        let select_response = conn
-            .examine_mailbox(mailbox_hash, &mut response, true)
-            .await?;
-        if let Some(uidvalidity) = select_response.uidvalidity {
-            let mut uidvalidities = conn.state.uid_store.uidvalidity.lock().unwrap();
+            .ok());
+    }
 
-            if let Some(v) = uidvalidities.get(&mailbox_hash) {
-                if *v != uidvalidity {
-                    return Ok(Some(
-                        RefreshEvent {
-                            account_hash: conn.state.uid_store.account_hash,
-                            mailbox_hash,
-                            kind: RefreshEventKind::Rescan,
-                        }
-                        .into(),
-                    ));
-                }
-            } else {
-                uidvalidities.insert(mailbox_hash, uidvalidity);
+    if let Some(uidvalidity) = select_response.uidvalidity {
+        let mut uidvalidities = conn.state.uid_store.uidvalidity.lock().unwrap();
+
+        if let Some(v) = uidvalidities.get(&mailbox_hash) {
+            if *v != uidvalidity {
+                return Ok(Some(
+                    RefreshEvent {
+                        account_hash: conn.state.uid_store.account_hash,
+                        mailbox_hash,
+                        kind: RefreshEventKind::Rescan,
+                    }
+                    .into(),
+                ));
             }
+        } else {
+            uidvalidities.insert(mailbox_hash, uidvalidity);
         }
+    }
 
-        let current_exists: u32 = mailbox
-            .counters
+    let current_exists: u32 = mailbox
+        .counters
+        .lock()
+        .unwrap()
+        .total
+        .len()
+        .try_into()
+        .unwrap();
+    if mailbox.is_cold() {
+        // Mailbox hasn't been loaded yet
+        let has_list_status: bool = conn
+            .state
+            .uid_store
+            .capabilities
             .lock()
             .unwrap()
-            .total
-            .len()
-            .try_into()
-            .unwrap();
-        if mailbox.is_cold() {
-            /* Mailbox hasn't been loaded yet */
-            let has_list_status: bool = conn
-                .state
-                .uid_store
-                .capabilities
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|cap| cap.eq_ignore_ascii_case(b"LIST-STATUS"));
-            if has_list_status {
-                // [ref:TODO]: (#222) imap-codec does not support "LIST Command Extensions" currently.
-                conn.send_command_raw(
-                    format!(
-                        "LIST \"{}\" \"\" RETURN (STATUS (MESSAGES UNSEEN))",
-                        mailbox.imap_path()
-                    )
-                    .as_bytes(),
-                )
+            .contains(&Capability::from(Atom::unvalidated("LIST-STATUS")));
+        if has_list_status {
+            // [ref:TODO]: (#222) imap-codec does not support "LIST Command Extensions" currently.
+            let tag = conn
+                .send_command_raw(b"LIST \"\" \"*\" RETURN (STATUS (MESSAGES UNSEEN))")
                 .await?;
-                conn.read_response(
-                    &mut response,
-                    RequiredResponses::LIST | RequiredResponses::STATUS,
-                )
-                .await?;
-                log::trace!(
-                    "list return status out: {}",
-                    String::from_utf8_lossy(&response)
-                );
-                for l in response.split_rn() {
-                    if !l.starts_with(b"*") {
-                        continue;
-                    }
-                    if let Ok(status) = protocol_parser::status_response(l).map(|(_, v)| v) {
-                        if Some(mailbox_hash) == status.mailbox {
-                            let mut counters = mailbox.counters.lock().unwrap();
-                            if let Some(total) = status.messages {
-                                counters.total.clear();
-                                counters.total.set_not_yet_seen(total as usize);
-                            }
-                            if let Some(total) = status.unseen {
-                                counters.unseen.clear();
-                                counters.unseen.set_not_yet_seen(total as usize);
-                            }
-                            break;
-                        }
-                    }
-                }
-            } else {
-                conn.send_command(CommandBody::search(None, SearchKey::Unseen.into(), false))
-                    .await?;
-                conn.read_response(&mut response, RequiredResponses::SEARCH)
-                    .await?;
-                let unseen_count = protocol_parser::search_results(&response)?.1.len();
-                let mut counters = mailbox.counters.lock().unwrap();
-                counters.total.clear();
-                counters
-                    .total
-                    .set_not_yet_seen(select_response.exists as usize);
-                counters.unseen.clear();
-                counters.unseen.set_not_yet_seen(unseen_count);
-            }
-            mailbox.set_warm(true);
-            return Ok(None);
-        }
-
-        if select_response.recent > 0 {
-            /* UID SEARCH RECENT */
-            conn.send_command(CommandBody::search(None, SearchKey::Recent.into(), true))
-                .await?;
-            conn.read_response(&mut response, RequiredResponses::SEARCH)
-                .await?;
-            let v = protocol_parser::search_results(response.as_slice()).map(|(_, v)| v)?;
-            if v.is_empty() {
-                log::trace!(
-                    "search response was empty: {}",
-                    String::from_utf8_lossy(&response)
-                );
-                return Ok(None);
-            }
-            let (required_responses, attributes) = common_attributes();
-            conn.send_command(CommandBody::fetch(v.as_slice(), attributes, true)?)
-                .await?;
-            conn.read_response(&mut response, required_responses)
-                .await?;
-        } else if select_response.exists > current_exists {
-            let min = current_exists.max(1);
-
-            let (required_responses, attributes) = common_attributes();
-            conn.send_command(CommandBody::fetch(min.., attributes, false)?)
-                .await?;
-            conn.read_response(&mut response, required_responses)
-                .await?;
+            conn.read_response(tag)
+                .await?
+                .chain_err_kind(ErrorKind::None)?;
         } else {
-            return Ok(None);
+            let tag = conn
+                .send_command(CommandBody::search(None, SearchKey::Unseen.into(), false))
+                .await?;
+            conn.read_response(tag)
+                .await?
+                .chain_err_kind(ErrorKind::None)?;
+            let (numbers, _modseq) = conn.state.last_search_results.take().unwrap_or_default();
+            let unseen_count = numbers.len();
+            let mut counters = mailbox.counters.lock().unwrap();
+            counters.total.clear();
+            counters
+                .total
+                .set_not_yet_seen(select_response.exists as usize);
+            counters.unseen.clear();
+            counters.unseen.set_not_yet_seen(unseen_count);
         }
-        log::trace!(
-            "fetch response is {} bytes and {} lines",
-            response.len(),
-            String::from_utf8_lossy(&response).lines().count()
-        );
-        let (_, mut v, _) = protocol_parser::fetch_responses(&response)?;
-        log::trace!("responses len is {}", v.len());
-        if v.is_empty() {
-            return Ok(None);
-        }
-        for FetchResponse {
-            ref uid,
-            ref mut envelope,
-            ref mut flags,
-            ref references,
-            ..
-        } in v.iter_mut()
-        {
-            let uid = uid.unwrap();
-            let env = envelope.as_mut().unwrap();
-            env.set_hash(generate_envelope_hash(mailbox.imap_path(), &uid));
-            if let Some(value) = references {
-                env.set_references(value);
-            }
-            let mut tag_lck = conn.state.uid_store.collection.tag_index.write().unwrap();
-            if let Some((flags, keywords)) = flags {
-                let mut counters = mailbox.counters.lock().unwrap();
-                env.set_flags(*flags);
-                if !env.is_seen() {
-                    counters.unseen.insert_new(env.hash());
-                }
-                counters.total.insert_new(env.hash());
-                for f in keywords {
-                    let hash = TagHash::from_bytes(f.as_bytes());
-                    tag_lck.entry(hash).or_insert_with(|| f.to_string());
-                    env.tags_mut().insert(hash);
-                }
-            }
-        }
-        {
-            conn.state
-                .uid_store
-                .insert_envelopes(mailbox_hash, &v)
-                .or_else(ignore_not_found)
-                .chain_err_summary(|| {
-                    format!(
-                        "Could not save envelopes in cache for mailbox {}",
-                        mailbox.imap_path()
-                    )
-                })?;
-        }
-
-        let mut events = Vec::with_capacity(v.len());
-        let mut recreate_msn = false;
-
-        for FetchResponse {
-            uid,
-            envelope,
-            message_sequence_number,
-            ..
-        } in v
-        {
-            if uid.is_none() || envelope.is_none() {
-                continue;
-            }
-            let uid = uid.unwrap();
-            if conn
-                .state
-                .uid_store
-                .uid_index
-                .lock()
-                .unwrap()
-                .contains_key(&(mailbox_hash, uid))
-            {
-                continue;
-            }
-            let env = envelope.unwrap();
-            log::trace!(
-                "Create event {} {} {}",
-                env.hash(),
-                env.subject(),
-                mailbox.path(),
-            );
-            recreate_msn |= !conn
-                .state
-                .msn_index
-                .entry(mailbox_hash)
-                .or_default()
-                .insert(message_sequence_number, uid);
-            conn.state
-                .uid_store
-                .hash_index
-                .lock()
-                .unwrap()
-                .insert(env.hash(), (uid, mailbox_hash));
-            conn.state
-                .uid_store
-                .uid_index
-                .lock()
-                .unwrap()
-                .insert((mailbox_hash, uid), env.hash());
-            events.push(RefreshEvent {
-                account_hash: conn.state.uid_store.account_hash,
-                mailbox_hash,
-                kind: RefreshEventKind::Create(Box::new(env)),
-            });
-        }
-        if recreate_msn {
-            conn.create_uid_msn_cache(mailbox_hash).await?;
-        }
-        Ok(events.try_into().ok())
+        mailbox.set_warm(true);
+        return Ok(None);
     }
+
+    if select_response.recent > 0 {
+        /* UID SEARCH RECENT */
+        let tag = conn
+            .send_command(CommandBody::search(None, SearchKey::Recent.into(), true))
+            .await?;
+        conn.read_response(tag)
+            .await?
+            .chain_err_kind(ErrorKind::None)?;
+        let (numbers, _modseq) = conn.state.last_search_results.take().unwrap_or_default();
+        let Ok(numbers) = SequenceSet::try_from(numbers) else {
+            log::trace!("search response was empty: ");
+            return Ok(None);
+        };
+        if conn.state.forward_untagged_responses.is_none() {
+            conn.state.forward_untagged_responses = Some(vec![]);
+        }
+        let tag = conn
+            .send_command(CommandBody::fetch(
+                numbers.clone(),
+                common_data_items(),
+                true,
+            )?)
+            .await?;
+        conn.read_response(tag)
+            .await?
+            .chain_err_kind(ErrorKind::None)?;
+    } else if select_response.exists > current_exists {
+        let min = NonZeroU32::new(current_exists).unwrap_or(NonZeroU32::MIN);
+
+        if conn.state.forward_untagged_responses.is_none() {
+            conn.state.forward_untagged_responses = Some(vec![]);
+        }
+        let tag = conn
+            .send_command(CommandBody::fetch(min.., common_data_items(), false)?)
+            .await?;
+        conn.read_response(tag)
+            .await?
+            .chain_err_kind(ErrorKind::None)?;
+    } else {
+        return Ok(None);
+    };
+
+    let events = conn
+        .state
+        .forward_untagged_responses
+        .take()
+        .unwrap_or_default();
+    Ok(events.try_into().ok())
 }

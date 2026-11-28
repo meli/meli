@@ -43,7 +43,7 @@ pub mod server {
     use melib::{
         backends::prelude::*,
         email::parser::BytesExt as _,
-        imap::ImapLineSplit as _,
+        imap::protocol::ImapLineSplit as _,
         smtp::{ReplyCode, SmtpAuth, SmtpExtensionSupport, SmtpSecurity},
         utils::connections::Connection,
     };

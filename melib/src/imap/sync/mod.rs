@@ -24,18 +24,15 @@ use std::collections::BTreeSet;
 use imap_codec::imap_types::{
     command::{CommandBody, FetchModifier},
     fetch::{MacroOrMessageDataItemNames, MessageDataItemName},
-    search::SearchKey,
     sequence::{SequenceSet, ONE},
 };
-use indexmap::IndexSet;
 
 use crate::{
-    backends::{MailboxHash, RefreshEvent, RefreshEventKind, TagHash},
+    backends::{MailboxHash, RefreshEvent, RefreshEventKind},
     email::{Envelope, EnvelopeHash},
-    error::{Result, ResultIntoError as _},
+    error::{ErrorKind, Result, ResultIntoError as _},
     imap::{
-        generate_envelope_hash, protocol_parser, FetchResponse, ImapCache as _, ImapConnection,
-        ModSequence, RequiredResponses, SelectResponse, SyncPolicy, UID,
+        sync::cache::CachedState, ImapCache as _, ImapConnection, ModSequence, SelectResponse, UID,
     },
 };
 
@@ -47,21 +44,30 @@ pub mod sqlite3_cache;
 mod tests;
 
 impl ImapConnection {
-    pub async fn resync(&mut self, mailbox_hash: MailboxHash) -> Result<Option<Vec<Envelope>>> {
-        if matches!(self.state.sync_policy, SyncPolicy::None) {
-            return Ok(None);
-        }
+    pub async fn resync(
+        &mut self,
+        mailbox_hash: MailboxHash,
+        cached_state: CachedState,
+    ) -> Result<Option<Vec<Envelope>>> {
+        let CachedState {
+            cached_uidvalidity,
+            lastseenuid,
+            cached_highestmodseq,
+        } = cached_state;
+        let Some(Ok(cached_highestmodseq)) = cached_highestmodseq else {
+            // No MODSEQ is available for __this__ mailbox, fallback to basic sync
+            return self
+                .resync_basic(mailbox_hash, cached_uidvalidity, lastseenuid)
+                .await;
+        };
 
-        if self.state.uid_store.mailbox_state(mailbox_hash)?.is_none() {
-            return Ok(None);
-        }
-
-        match self.state.sync_policy {
-            SyncPolicy::None => Ok(None),
-            SyncPolicy::Basic => self.resync_basic(mailbox_hash).await,
-            SyncPolicy::Condstore => self.resync_condstore(mailbox_hash).await,
-            SyncPolicy::CondstoreQresync => self.resync_condstoreqresync(mailbox_hash).await,
-        }
+        self.resync_condstore(
+            mailbox_hash,
+            cached_uidvalidity,
+            lastseenuid,
+            cached_highestmodseq,
+        )
+        .await
     }
 
     /// Re-sync IMAP state by following the strategy described in
@@ -71,6 +77,8 @@ impl ImapConnection {
     pub async fn resync_basic(
         &mut self,
         mailbox_hash: MailboxHash,
+        cached_uidvalidity: UID,
+        lastseenuid: UID,
     ) -> Result<Option<Vec<Envelope>>> {
         // Plan:
         //
@@ -79,39 +87,17 @@ impl ImapConnection {
         //    UID FETCH <lastseenuid+1>:* <descriptors> (Create events are created from
         //    return value) ii. tag2 UID FETCH 1:<lastseenuid> FLAGS (NewFlags events
         //    must be manually added)
-        // 3. Update seen/unseen sets for mailbox
         // 4. Check for removed messages (Remove events must be manually added)
-        // 5. Add events
+        // 5. Process generated events
         // 6. Return new envelopes
 
         // Step 1: Check UIDVALIDITY
-        let (cached_uidvalidity, Some(lastseenuid)) = (
-            self.state
-                .uid_store
-                .uidvalidity
-                .lock()
-                .unwrap()
-                .get(&mailbox_hash)
-                .cloned(),
-            self.state
-                .uid_store
-                .lastseenuid
-                .lock()
-                .unwrap()
-                .get(&mailbox_hash)
-                .cloned(),
-        ) else {
-            return Ok(None);
-        };
-        let mut response = Vec::with_capacity(1024);
-        let select_response = self
-            .select_mailbox(mailbox_hash, &mut response, true)
-            .await?;
+        let select_response = self.select_mailbox(mailbox_hash, true).await?;
         let Some(select_response_uidvalidity) = select_response.uidvalidity else {
             // Server does not support UIDVALIDITY, so there's no point in caching.
             return Ok(None);
         };
-        if Some(select_response_uidvalidity) != cached_uidvalidity {
+        if Some(select_response_uidvalidity) != Some(cached_uidvalidity) {
             self.state
                 .uid_store
                 .init_mailbox(mailbox_hash, &select_response)?;
@@ -121,188 +107,81 @@ impl ImapConnection {
         self.state
             .uid_store
             .update_mailbox(mailbox_hash, &select_response)?;
-
-        let (mailbox_path, counters) = {
+        let counters = {
             let f = &self.state.uid_store.mailboxes.lock().await[&mailbox_hash];
-            (f.imap_path().to_string(), f.counters.clone())
+            f.counters.clone()
         };
-        let mut refresh_events = vec![];
 
+        let mut refresh_events = vec![];
         let mut new_envelopes = vec![];
-        let mut new_unseen = BTreeSet::default();
-        let mut new_seen = BTreeSet::default();
-        let mut valid_envs = BTreeSet::default();
+
+        if self.state.forward_untagged_responses.is_none() {
+            self.state.forward_untagged_responses = Some(vec![]);
+        }
 
         // Step 2. Discover New Messages and Changes to Old Messages
 
-        // Step 2i. Create events
-
-        let (required_responses, attributes) = crate::imap::email::common_attributes();
-        self.send_command(CommandBody::fetch(
-            SequenceSet::from(lastseenuid.checked_add(1).unwrap()..),
-            attributes,
-            true,
-        )?)
-        .await?;
-        self.read_response(&mut response, required_responses)
+        // tag1 UID FETCH <lastseenuid+1>:* <descriptors>
+        let _tag = self
+            .send_command(CommandBody::fetch(
+                SequenceSet::from(lastseenuid.saturating_add(1)..),
+                crate::imap::email::common_data_items(),
+                true,
+            )?)
             .await?;
-        let (_, mut v, _) = protocol_parser::fetch_responses(&response)?;
-        //> Also note that a UID range of 559:* always includes the UID of the
-        //> last message in the mailbox, even if 559 is higher than any
-        //> assigned UID value. This is because the contents of a range are
-        //> independent of the order of the range endpoints. Thus, any UID
-        //> range with * as one of the endpoints indicates at least one
-        //> message (the message with the highest numbered UID), unless the
-        //> mailbox is empty.
-        //- 6.4.9. UID Command - RFC9051
-        v.retain(|f| f.uid != Some(lastseenuid));
+        // tag2 UID FETCH 1:<lastseenuid> FLAGS
+        let tag = self
+            .send_command(CommandBody::Fetch {
+                sequence_set: SequenceSet::from(..=lastseenuid),
+                macro_or_item_names: MacroOrMessageDataItemNames::MessageDataItemNames(vec![
+                    MessageDataItemName::Flags,
+                ]),
+                uid: true,
+                modifiers: vec![],
+            })
+            .await?;
+        self.read_response(tag)
+            .await?
+            .chain_err_kind(ErrorKind::None)?;
+        // "1) update cached flags for old messages;"
+        // This is done for us when the FETCH item is processed
+
+        // "2) find out which old messages got expunged"
+        // We need to check if any cached envs are missing from the updated msn_index:
         {
-            {
-                let mut tag_lck = self.state.uid_store.collection.tag_index.write().unwrap();
-                for FetchResponse {
-                    ref uid,
-                    ref mut envelope,
-                    ref mut flags,
-                    ref references,
-                    ..
-                } in v.iter_mut()
-                {
-                    let uid = uid.unwrap();
-                    let env = envelope.as_mut().unwrap();
-                    let env_hash = generate_envelope_hash(&mailbox_path, &uid);
-                    valid_envs.insert(env_hash);
-                    env.set_hash(env_hash);
-                    if let Some(value) = references {
-                        env.set_references(value);
-                    }
-                    if let Some((flags, keywords)) = flags {
-                        env.set_flags(*flags);
-                        if !env.is_seen() {
-                            new_unseen.insert(env_hash);
+            let (cached_envs, valid_envs) = {
+                let uid_index = self.state.uid_store.uid_index.lock().unwrap();
+                let cached_envs = self
+                    .state
+                    .uid_store
+                    .envelopes
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|(h, cenv)| {
+                        if cenv.mailbox_hash == mailbox_hash {
+                            Some(*h)
                         } else {
-                            new_seen.insert(env_hash);
+                            None
                         }
-                        for f in keywords {
-                            let hash = TagHash::from_bytes(f.as_bytes());
-                            tag_lck.entry(hash).or_insert_with(|| f.to_string());
-                            env.tags_mut().insert(hash);
-                        }
-                    }
-                }
-            }
-
-            self.state
-                .uid_store
-                .insert_envelopes(mailbox_hash, &v)
-                .chain_err_summary(|| {
-                    format!("Could not save envelopes in cache for mailbox {mailbox_path}")
-                })?;
-        }
-        for FetchResponse { envelope, .. } in v {
-            let Some(env) = envelope else {
-                continue;
+                    })
+                    .collect::<BTreeSet<EnvelopeHash>>();
+                let valid_envs = self
+                    .state
+                    .msn_index
+                    .get(&mailbox_hash)
+                    .map(|msn_index| {
+                        msn_index
+                            .values()
+                            .filter_map(|uid| uid_index.get(&(mailbox_hash, *uid)).cloned())
+                            .collect::<BTreeSet<EnvelopeHash>>()
+                    })
+                    .unwrap_or_default();
+                (cached_envs, valid_envs)
             };
-            new_envelopes.push(env);
-        }
-
-        // Step 2ii. NewFlags events
-
-        self.send_command(CommandBody::Fetch {
-            sequence_set: SequenceSet::from(..=lastseenuid),
-            macro_or_item_names: MacroOrMessageDataItemNames::MessageDataItemNames(vec![
-                MessageDataItemName::Flags,
-            ]),
-            uid: true,
-            modifiers: vec![],
-        })
-        .await?;
-        self.read_response(&mut response, RequiredResponses::FETCH_FLAGS)
-            .await?;
-        let (_, v, _) = protocol_parser::fetch_responses(&response)?;
-        {
-            let mut env_lck = self.state.uid_store.envelopes.lock().unwrap();
-            let mut tag_lck = self.state.uid_store.collection.tag_index.write().unwrap();
-            for FetchResponse { uid, flags, .. } in v {
-                let uid = uid.unwrap();
-                let env_hash = generate_envelope_hash(&mailbox_path, &uid);
-                let Some(cenv) = env_lck.get_mut(&env_hash) else {
-                    continue;
-                };
-                valid_envs.insert(env_hash);
-                if let Some((flags, tags)) = flags {
-                    let is_new_flags = !(flags == cenv.inner.flags()
-                        && cenv.inner.tags()
-                            == &tags
-                                .iter()
-                                .map(|t| TagHash::from_bytes(t.as_bytes()))
-                                .collect::<IndexSet<TagHash>>());
-                    cenv.inner.set_flags(flags);
-                    if is_new_flags && !cenv.inner.is_seen() {
-                        new_unseen.insert(env_hash);
-                    } else if is_new_flags {
-                        new_seen.insert(env_hash);
-                    }
-                    cenv.inner.tags_mut().clear();
-                    for f in &tags {
-                        let hash = TagHash::from_bytes(f.as_bytes());
-                        tag_lck.entry(hash).or_insert_with(|| f.to_string());
-                        cenv.inner.tags_mut().insert(hash);
-                    }
-                    if is_new_flags {
-                        refresh_events.push((
-                            uid,
-                            RefreshEvent {
-                                mailbox_hash,
-                                account_hash: self.state.uid_store.account_hash,
-                                kind: RefreshEventKind::NewFlags(env_hash, (flags, tags)),
-                            },
-                        ));
-                    }
-                }
-            }
-        }
-
-        // Step 3. Update seen/unseen sets for mailbox
-        let new_envelopes_hash_set: BTreeSet<_> =
-            new_envelopes.iter().map(|env| env.hash()).collect::<_>();
-        {
-            let mut counters = counters.lock().unwrap();
-            for &seen_env_hash in new_envelopes_hash_set
-                .difference(&new_unseen)
-                .chain(new_seen.iter())
-            {
-                counters.unseen.remove(seen_env_hash);
-            }
-
-            counters.unseen.insert_set(new_unseen);
-            counters.total.insert_set(new_envelopes_hash_set);
-        }
-        // Step 4. Remove events
-        {
             let mut env_lck = self.state.uid_store.envelopes.lock().unwrap();
             let mut counters = counters.lock().unwrap();
-            let _envs = env_lck
-                .iter()
-                .filter_map(|(h, cenv)| {
-                    if cenv.mailbox_hash == mailbox_hash {
-                        Some(*h)
-                    } else {
-                        None
-                    }
-                })
-                .collect::<BTreeSet<EnvelopeHash>>();
-            for env_hash in env_lck
-                .iter()
-                .filter_map(|(h, cenv)| {
-                    if cenv.mailbox_hash == mailbox_hash {
-                        Some(*h)
-                    } else {
-                        None
-                    }
-                })
-                .collect::<BTreeSet<EnvelopeHash>>()
-                .difference(&valid_envs)
-            {
+            for env_hash in cached_envs.difference(&valid_envs) {
                 refresh_events.push((
                     env_lck[env_hash].uid,
                     RefreshEvent {
@@ -316,12 +195,92 @@ impl ImapConnection {
                 env_lck.remove(env_hash);
             }
         }
-        // Step 5. Add events
-        self.state.uid_store.update(mailbox_hash, &refresh_events)?;
-        for (_uid, ev) in refresh_events {
-            self.add_refresh_event(ev);
+
+        // 3) "build a mapping between message numbers and UIDs (for old
+        // messages)." this is done for us by the connection
+
+        let mut deferred_events = vec![];
+        if let Some(events) = self.state.forward_untagged_responses.take() {
+            let env_lck = self.state.uid_store.envelopes.lock().unwrap();
+            for event in events {
+                match event {
+                    RefreshEvent {
+                        kind: RefreshEventKind::Create(env),
+                        account_hash,
+                        mailbox_hash,
+                    } => {
+                        if let Some(uid) = env_lck.get(&env.hash()).map(|c| c.uid) {
+                            if uid > lastseenuid {
+                                new_envelopes.push(*env);
+                            } else {
+                                refresh_events.push((
+                                    uid,
+                                    RefreshEvent {
+                                        kind: RefreshEventKind::Create(env),
+                                        account_hash,
+                                        mailbox_hash,
+                                    },
+                                ));
+                            }
+                        } else {
+                            deferred_events.push(RefreshEvent {
+                                kind: RefreshEventKind::Create(env),
+                                account_hash,
+                                mailbox_hash,
+                            });
+                        }
+                    }
+                    ev @ RefreshEvent {
+                        kind: RefreshEventKind::Update(env_hash, _),
+                        ..
+                    } => {
+                        if let Some(uid) = env_lck.get(&env_hash).map(|c| c.uid) {
+                            refresh_events.push((uid, ev));
+                        } else {
+                            deferred_events.push(ev);
+                        }
+                    }
+                    ev @ RefreshEvent {
+                        kind: RefreshEventKind::Rename(old_hash, _),
+                        ..
+                    } => {
+                        if let Some(uid) = env_lck.get(&old_hash).map(|c| c.uid) {
+                            refresh_events.push((uid, ev));
+                        } else {
+                            deferred_events.push(ev);
+                        }
+                    }
+                    ev @ RefreshEvent {
+                        kind: RefreshEventKind::Remove(env_hash),
+                        ..
+                    } => {
+                        if let Some(uid) = env_lck.get(&env_hash).map(|c| c.uid) {
+                            refresh_events.push((uid, ev));
+                        } else {
+                            deferred_events.push(ev);
+                        }
+                    }
+                    ev @ RefreshEvent {
+                        kind: RefreshEventKind::NewFlags(env_hash, _),
+                        ..
+                    } => {
+                        if let Some(uid) = env_lck.get(&env_hash).map(|c| c.uid) {
+                            refresh_events.push((uid, ev));
+                        } else {
+                            deferred_events.push(ev);
+                        }
+                    }
+                    other => deferred_events.push(other),
+                }
+            }
         }
-        // Step 6. Return new envelopes
+        self.state.uid_store.update(mailbox_hash, &refresh_events)?;
+        let refresh_events = refresh_events.into_iter().map(|(_uid, ev)| ev).collect();
+        for evs in [refresh_events, deferred_events] {
+            if let Ok(bev) = evs.try_into() {
+                self.state.add_backend_event(bev);
+            }
+        }
         Ok(Some(new_envelopes))
     }
 
@@ -333,51 +292,24 @@ impl ImapConnection {
     pub async fn resync_condstore(
         &mut self,
         mailbox_hash: MailboxHash,
+        cached_uidvalidity: UID,
+        lastseenuid: UID,
+        cached_highestmodseq: ModSequence,
     ) -> Result<Option<Vec<Envelope>>> {
-        let mut response = Vec::with_capacity(8 * 1024);
+        // Plan:
+        //
+        // 1. Check UIDVALIDITY and mailbox HIGHESTMODSEQ.
+        // 2. Discover New Messages and Changes to Old Messages (Section 4.3.1.) i. tag1
+        //    UID FETCH <lastseenuid+1>:* <descriptors> (Create events are created from
+        //    return value) ii. tag2 UID FETCH 1:<lastseenuid> FLAGS (NewFlags events
+        //    must be manually added)
+        // 4. Check for removed messages (Remove events must be manually added)
+        // 5. Process generated events
+        // 6. Return new envelopes
 
-        let cached_uidvalidity = self
-            .state
-            .uid_store
-            .uidvalidity
-            .lock()
-            .unwrap()
-            .get(&mailbox_hash)
-            .cloned();
-        let lastseenuid = self
-            .state
-            .uid_store
-            .lastseenuid
-            .lock()
-            .unwrap()
-            .get(&mailbox_hash)
-            .cloned();
-        let cached_highestmodseq = self
-            .state
-            .uid_store
-            .highestmodseqs
-            .lock()
-            .unwrap()
-            .get(&mailbox_hash)
-            .cloned();
-
-        let (Some(cached_uidvalidity), Some(lastseenuid), Some(cached_highestmodseq)): (
-            Option<UID>,
-            Option<UID>,
-            Option<std::result::Result<ModSequence, ()>>,
-        ) = (cached_uidvalidity, lastseenuid, cached_highestmodseq) else {
-            // This means the mailbox is not cached.
-            return Ok(None);
-        };
-        let Ok(cached_highestmodseq) = cached_highestmodseq else {
-            // No MODSEQ is available for __this__ mailbox, fallback to basic sync
-            return self.resync_basic(mailbox_hash).await;
-        };
-
-        // 1. check UIDVALIDITY. If fail, discard cache and rebuild
-        let select_response = self
-            .select_mailbox(mailbox_hash, &mut response, true)
-            .await?;
+        // Step 1: Check UIDVALIDITY and mailbox HIGHESTMODSEQ
+        // check UIDVALIDITY. If fail, discard cache and rebuild
+        let select_response = self.select_mailbox(mailbox_hash, true).await?;
         let Some(select_response_uidvalidity) = select_response.uidvalidity else {
             // Server does not support UIDVALIDITY, so there's no point in caching.
             return Ok(None);
@@ -389,8 +321,16 @@ impl ImapConnection {
             return Ok(None);
         }
 
+        self.state
+            .uid_store
+            .update_mailbox(mailbox_hash, &select_response)?;
+
         let new_highestmodseq = match select_response.highestmodseq {
-            None => return self.resync_basic(mailbox_hash).await,
+            None => {
+                return self
+                    .resync_basic(mailbox_hash, cached_uidvalidity, lastseenuid)
+                    .await
+            }
             Some(Err(_)) => {
                 self.state
                     .uid_store
@@ -398,34 +338,30 @@ impl ImapConnection {
                     .lock()
                     .unwrap()
                     .insert(mailbox_hash, Err(()));
-                return self.resync_basic(mailbox_hash).await;
+                return self
+                    .resync_basic(mailbox_hash, cached_uidvalidity, lastseenuid)
+                    .await;
             }
             Some(Ok(v)) => v,
         };
 
-        self.state
-            .uid_store
-            .update_mailbox(mailbox_hash, &select_response)?;
-
-        let (mailbox_path, counters) = {
+        let counters = {
             let f = &self.state.uid_store.mailboxes.lock().await[&mailbox_hash];
-            (f.imap_path().to_string(), f.counters.clone())
+            f.counters.clone()
         };
+
+        if self.state.forward_untagged_responses.is_none() {
+            self.state.forward_untagged_responses = Some(vec![]);
+        }
 
         let mut refresh_events = vec![];
         let mut new_envelopes = vec![];
-        let mut new_unseen = BTreeSet::default();
-        let mut new_seen = BTreeSet::default();
-        let mut valid_envs = BTreeSet::default();
 
         // 1b) Check the mailbox HIGHESTMODSEQ.
-        //  If the cached value is the same as the one returned by the server, skip
-        // fetching  message flags on step 2-II, i.e., the client only has to
-        // find out which messages got  expunged.
+        // If the cached value is the same as the one returned by the server, skip
+        // fetching message flags on step 2-II, i.e., the client only has to
+        // find out which messages got expunged.
         if cached_highestmodseq != new_highestmodseq {
-            /* Cache is synced, only figure out which messages got expunged */
-
-            // 2) Fetch the current "descriptors".
             //   I)  Discover new messages.
 
             //   II) Discover changes to old messages and flags for new messages
@@ -434,78 +370,15 @@ impl ImapConnection {
             //       "SEARCH MODSEQ <cached-value>".
 
             // 2. tag1 UID FETCH <lastseenuid+1>:* <descriptors>
-            let (required_responses, macro_or_item_names) = crate::imap::email::common_attributes();
-            self.send_command(CommandBody::Fetch {
-                sequence_set: (lastseenuid.checked_add(1).unwrap()..).into(),
-                macro_or_item_names,
-                uid: true,
-                modifiers: vec![FetchModifier::ChangedSince(cached_highestmodseq.into())],
-            })
-            .await?;
-            self.read_response(
-                &mut response,
-                required_responses | RequiredResponses::FETCH_MODSEQ,
-            )
-            .await?;
-            let (_, mut v, _) = protocol_parser::fetch_responses(&response)?;
-            //> Also note that a UID range of 559:* always includes the UID of the
-            //> last message in the mailbox, even if 559 is higher than any
-            //> assigned UID value. This is because the contents of a range are
-            //> independent of the order of the range endpoints. Thus, any UID
-            //> range with * as one of the endpoints indicates at least one
-            //> message (the message with the highest numbered UID), unless the
-            //> mailbox is empty.
-            //- 6.4.9. UID Command - RFC9051
-            v.retain(|f| f.uid != Some(lastseenuid));
-            {
-                {
-                    let mut tag_lck = self.state.uid_store.collection.tag_index.write().unwrap();
-                    for FetchResponse {
-                        ref uid,
-                        ref mut envelope,
-                        ref mut flags,
-                        ref references,
-                        ..
-                    } in v.iter_mut()
-                    {
-                        let uid = uid.unwrap();
-                        let env = envelope.as_mut().unwrap();
-                        let env_hash = generate_envelope_hash(&mailbox_path, &uid);
-                        env.set_hash(env_hash);
-                        if let Some(value) = references {
-                            env.set_references(value);
-                        }
-                        if let Some((flags, keywords)) = flags {
-                            env.set_flags(*flags);
-                            if !env.is_seen() {
-                                new_unseen.insert(env.hash());
-                            } else {
-                                new_seen.insert(env.hash());
-                            }
-                            for f in keywords {
-                                let hash = TagHash::from_bytes(f.as_bytes());
-                                tag_lck.entry(hash).or_insert_with(|| f.to_string());
-                                env.tags_mut().insert(hash);
-                            }
-                        }
-                    }
-                }
-                self.state
-                    .uid_store
-                    .insert_envelopes(mailbox_hash, &v)
-                    .chain_err_summary(|| {
-                        format!("Could not save envelopes in cache for mailbox {mailbox_path}")
-                    })?;
-            }
+            let _tag = self
+                .send_command(CommandBody::Fetch {
+                    sequence_set: (lastseenuid.saturating_add(1)..).into(),
+                    macro_or_item_names: crate::imap::email::common_data_items(),
+                    uid: true,
+                    modifiers: vec![],
+                })
+                .await?;
 
-            for FetchResponse { envelope, .. } in v {
-                let Some(env) = envelope else {
-                    continue;
-                };
-                new_envelopes.push(env);
-            }
-            // 3. Fetch the bodies of any "interesting" messages that the client doesn't
-            //    already have.
             // 3. tag2 UID FETCH 1:<lastseenuid> FLAGS
 
             let sequence_set = if lastseenuid.get() < 2 {
@@ -513,104 +386,36 @@ impl ImapConnection {
             } else {
                 (ONE..lastseenuid).try_into()?
             };
-            self.send_command(CommandBody::Fetch {
-                sequence_set,
-                macro_or_item_names: MacroOrMessageDataItemNames::MessageDataItemNames(vec![
-                    MessageDataItemName::Uid,
-                    MessageDataItemName::Flags,
-                ]),
-                uid: true,
-                modifiers: vec![FetchModifier::ChangedSince(cached_highestmodseq.into())],
-            })
-            .await?;
-            self.read_response(
-                &mut response,
-                RequiredResponses::FETCH_FLAGS | RequiredResponses::FETCH_MODSEQ,
-            )
-            .await?;
-            // 1) update cached flags for old messages;
-            let mut env_lck = self.state.uid_store.envelopes.lock().unwrap();
-            let mut tag_lck = self.state.uid_store.collection.tag_index.write().unwrap();
-            let (_, v, _) = protocol_parser::fetch_responses(&response)?;
-            {
-                for FetchResponse { uid, flags, .. } in v {
-                    let uid = uid.unwrap();
-                    let env_hash = generate_envelope_hash(&mailbox_path, &uid);
-                    let Some(cenv) = env_lck.get_mut(&env_hash) else {
-                        continue;
-                    };
-                    valid_envs.insert(env_hash);
-                    if let Some((flags, tags)) = flags {
-                        let is_new_flags = !(flags == cenv.inner.flags()
-                            && cenv.inner.tags()
-                                == &tags
-                                    .iter()
-                                    .map(|t| TagHash::from_bytes(t.as_bytes()))
-                                    .collect::<IndexSet<TagHash>>());
-                        cenv.inner.set_flags(flags);
-                        if is_new_flags && !cenv.inner.is_seen() {
-                            new_unseen.insert(env_hash);
-                        } else if is_new_flags {
-                            new_seen.insert(env_hash);
-                        }
-                        cenv.inner.tags_mut().clear();
-                        for f in &tags {
-                            let hash = TagHash::from_bytes(f.as_bytes());
-                            tag_lck.entry(hash).or_insert_with(|| f.to_string());
-                            cenv.inner.tags_mut().insert(hash);
-                        }
-                        if is_new_flags {
-                            refresh_events.push((
-                                uid,
-                                RefreshEvent {
-                                    mailbox_hash,
-                                    account_hash: self.state.uid_store.account_hash,
-                                    kind: RefreshEventKind::NewFlags(env_hash, (flags, tags)),
-                                },
-                            ));
-                        }
-                    }
-                }
-            }
+            let tag = self
+                .send_command(CommandBody::Fetch {
+                    sequence_set,
+                    macro_or_item_names: MacroOrMessageDataItemNames::MessageDataItemNames(vec![
+                        MessageDataItemName::Uid,
+                        MessageDataItemName::Flags,
+                    ]),
+                    uid: true,
+                    modifiers: vec![FetchModifier::ChangedSince(cached_highestmodseq.into())],
+                })
+                .await?;
+            self.read_response(tag)
+                .await?
+                .chain_err_kind(ErrorKind::None)?;
             self.state
                 .uid_store
                 .highestmodseqs
                 .lock()
                 .unwrap()
                 .insert(mailbox_hash, Ok(new_highestmodseq));
-            // Step 3. Update seen/unseen sets for mailbox
-            let new_envelopes_hash_set: BTreeSet<_> =
-                new_envelopes.iter().map(|env| env.hash()).collect::<_>();
-            {
-                let mut counters = counters.lock().unwrap();
-                for &seen_env_hash in new_envelopes_hash_set
-                    .difference(&new_unseen)
-                    .chain(new_seen.iter())
-                {
-                    counters.unseen.remove(seen_env_hash);
-                }
-
-                counters.unseen.insert_set(new_unseen);
-                counters.total.insert_set(new_envelopes_hash_set);
-            }
         }
         {
-            // EXPUNGE events.
-            // This should be UID SEARCH 1:<maxuid> but it's difficult to compare to cached
-            // UIDs at the point of calling this function
-            self.send_command(CommandBody::search(None, SearchKey::All.into(), true))
-                .await?;
-            self.read_response(&mut response, RequiredResponses::SEARCH)
-                .await?;
-            // 1) update cached flags for old messages;
-            let (_, v) = protocol_parser::search_results(response.as_slice())?;
-            for uid in v {
-                valid_envs.insert(generate_envelope_hash(&mailbox_path, &uid));
-            }
-            {
-                let mut env_lck = self.state.uid_store.envelopes.lock().unwrap();
-                let mut counters = counters.lock().unwrap();
-                let olds = env_lck
+            let (cached_envs, valid_envs) = {
+                let uid_index = self.state.uid_store.uid_index.lock().unwrap();
+                let cached_envs = self
+                    .state
+                    .uid_store
+                    .envelopes
+                    .lock()
+                    .unwrap()
                     .iter()
                     .filter_map(|(h, cenv)| {
                         if cenv.mailbox_hash == mailbox_hash {
@@ -620,44 +425,119 @@ impl ImapConnection {
                         }
                     })
                     .collect::<BTreeSet<EnvelopeHash>>();
-                for env_hash in olds.difference(&valid_envs) {
-                    refresh_events.push((
-                        env_lck[env_hash].uid,
-                        RefreshEvent {
-                            mailbox_hash,
-                            account_hash: self.state.uid_store.account_hash,
-                            kind: RefreshEventKind::Remove(*env_hash),
-                        },
-                    ));
-                    counters.unseen.remove(*env_hash);
-                    counters.total.remove(*env_hash);
-                    env_lck.remove(env_hash);
+                let valid_envs = self
+                    .state
+                    .msn_index
+                    .get(&mailbox_hash)
+                    .map(|msn_index| {
+                        msn_index
+                            .values()
+                            .filter_map(|uid| uid_index.get(&(mailbox_hash, *uid)).cloned())
+                            .collect::<BTreeSet<EnvelopeHash>>()
+                    })
+                    .unwrap_or_default();
+                (cached_envs, valid_envs)
+            };
+            let mut env_lck = self.state.uid_store.envelopes.lock().unwrap();
+            let mut counters = counters.lock().unwrap();
+            for env_hash in cached_envs.difference(&valid_envs) {
+                refresh_events.push((
+                    env_lck[env_hash].uid,
+                    RefreshEvent {
+                        mailbox_hash,
+                        account_hash: self.state.uid_store.account_hash,
+                        kind: RefreshEventKind::Remove(*env_hash),
+                    },
+                ));
+                counters.unseen.remove(*env_hash);
+                counters.total.remove(*env_hash);
+                env_lck.remove(env_hash);
+            }
+        }
+
+        let mut deferred_events = vec![];
+        if let Some(events) = self.state.forward_untagged_responses.take() {
+            let env_lck = self.state.uid_store.envelopes.lock().unwrap();
+            for event in events {
+                match event {
+                    RefreshEvent {
+                        kind: RefreshEventKind::Create(env),
+                        account_hash,
+                        mailbox_hash,
+                    } => {
+                        if let Some(uid) = env_lck.get(&env.hash()).map(|c| c.uid) {
+                            if uid > lastseenuid {
+                                new_envelopes.push(*env);
+                            } else {
+                                refresh_events.push((
+                                    uid,
+                                    RefreshEvent {
+                                        kind: RefreshEventKind::Create(env),
+                                        account_hash,
+                                        mailbox_hash,
+                                    },
+                                ));
+                            }
+                        } else {
+                            deferred_events.push(RefreshEvent {
+                                kind: RefreshEventKind::Create(env),
+                                account_hash,
+                                mailbox_hash,
+                            });
+                        }
+                    }
+                    ev @ RefreshEvent {
+                        kind: RefreshEventKind::Update(env_hash, _),
+                        ..
+                    } => {
+                        if let Some(uid) = env_lck.get(&env_hash).map(|c| c.uid) {
+                            refresh_events.push((uid, ev));
+                        } else {
+                            deferred_events.push(ev);
+                        }
+                    }
+                    ev @ RefreshEvent {
+                        kind: RefreshEventKind::Rename(old_hash, _),
+                        ..
+                    } => {
+                        if let Some(uid) = env_lck.get(&old_hash).map(|c| c.uid) {
+                            refresh_events.push((uid, ev));
+                        } else {
+                            deferred_events.push(ev);
+                        }
+                    }
+                    ev @ RefreshEvent {
+                        kind: RefreshEventKind::Remove(env_hash),
+                        ..
+                    } => {
+                        if let Some(uid) = env_lck.get(&env_hash).map(|c| c.uid) {
+                            refresh_events.push((uid, ev));
+                        } else {
+                            deferred_events.push(ev);
+                        }
+                    }
+                    ev @ RefreshEvent {
+                        kind: RefreshEventKind::NewFlags(env_hash, _),
+                        ..
+                    } => {
+                        if let Some(uid) = env_lck.get(&env_hash).map(|c| c.uid) {
+                            refresh_events.push((uid, ev));
+                        } else {
+                            deferred_events.push(ev);
+                        }
+                    }
+                    other => deferred_events.push(other),
                 }
             }
         }
-        // Step 5. Add events
         self.state.uid_store.update(mailbox_hash, &refresh_events)?;
-        for (_uid, ev) in refresh_events {
-            self.add_refresh_event(ev);
+        let refresh_events = refresh_events.into_iter().map(|(_uid, ev)| ev).collect();
+        for evs in [refresh_events, deferred_events] {
+            if let Ok(bev) = evs.try_into() {
+                self.state.add_backend_event(bev);
+            }
         }
-        // Step 6. Return new envelopes
         Ok(Some(new_envelopes))
-    }
-
-    /// Resync with `CONDSTORE` and `QRESYNC` Extension
-    ///
-    /// Re-sync IMAP state by following the strategy described in
-    /// [RFC7162](https://datatracker.ietf.org/doc/rfc7162/) "Quick Flag Changes Resynchronization (CONDSTORE) and Quick
-    /// Mailbox Resynchronization (QRESYNC)"
-    pub async fn resync_condstoreqresync(
-        &mut self,
-        mailbox_hash: MailboxHash,
-    ) -> Result<Option<Vec<Envelope>>> {
-        log::trace!(
-            "resync_condstoreqresync: mailbox_hash: {:?}, function unimplemented",
-            mailbox_hash
-        );
-        self.resync_condstore(mailbox_hash).await
     }
 
     pub async fn init_mailbox(&mut self, mailbox_hash: MailboxHash) -> Result<SelectResponse> {
@@ -670,53 +550,11 @@ impl ImapConnection {
         {
             _ = self.create_uid_msn_cache(mailbox_hash).await?;
         }
-        let mut response = Vec::with_capacity(8 * 1024);
-        let (counters, permissions) = {
-            let f = &self.state.uid_store.mailboxes.lock().await[&mailbox_hash];
-            (f.counters.clone(), f.permissions.clone())
-        };
-
-        /* first SELECT the mailbox to get READ/WRITE permissions (because EXAMINE
-         * only returns READ-ONLY for both cases) */
-        let select_response = self
-            .select_mailbox(mailbox_hash, &mut response, true)
-            .await?;
-        {
-            if let Some(uidvalidity) = select_response.uidvalidity {
-                let mut uidvalidities = self.state.uid_store.uidvalidity.lock().unwrap();
-
-                let v = uidvalidities.entry(mailbox_hash).or_insert(uidvalidity);
-                *v = uidvalidity;
-            }
-            {
-                if let Some(highestmodseq) = select_response.highestmodseq {
-                    let mut highestmodseqs = self.state.uid_store.highestmodseqs.lock().unwrap();
-                    let v = highestmodseqs.entry(mailbox_hash).or_insert(highestmodseq);
-                    *v = highestmodseq;
-                }
-            }
-            {
-                let mut permissions = permissions.lock().unwrap();
-                permissions.create_messages = !select_response.read_only;
-                permissions.remove_messages = !select_response.read_only;
-                permissions.set_flags = !select_response.read_only;
-                permissions.rename_messages = !select_response.read_only;
-                permissions.delete_messages = !select_response.read_only;
-            }
-            {
-                let mut counters = counters.lock().unwrap();
-                counters.total.clear();
-                counters
-                    .total
-                    .set_not_yet_seen(select_response.exists as usize);
-            }
-        }
-        if select_response.exists == 0 {
-            return Ok(select_response);
-        }
-        /* reselecting the same mailbox with EXAMINE prevents expunging it */
-        self.examine_mailbox(mailbox_hash, &mut response, true)
-            .await?;
+        // first SELECT the mailbox to discover READ/WRITE permissions (because EXAMINE only always
+        // returns READ-ONLY)
+        let select_response = self.select_mailbox(mailbox_hash, true).await?;
+        // Reselecting the same mailbox with EXAMINE prevents expunging
+        self.examine_mailbox(mailbox_hash, true).await?;
         Ok(select_response)
     }
 }

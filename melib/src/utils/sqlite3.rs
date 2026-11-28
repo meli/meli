@@ -189,6 +189,7 @@ impl DatabaseDescription {
                         .map_err(|err| Error::new(err.to_string()))?;
                 }
 
+                conn.busy_timeout(std::time::Duration::new(10, 0))?;
                 Ok(Some(conn))
             };
             inner_fn()?;

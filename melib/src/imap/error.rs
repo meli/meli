@@ -23,9 +23,10 @@ use imap_codec::imap_types::{
     command::error::{AppendError, CopyError, ListError},
     error::ValidationError,
     extensions::r#move::error::MoveError,
+    response::{StatusBody, StatusKind},
 };
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, Result, ResultIntoError};
 
 impl From<ValidationError> for Error {
     #[inline]
@@ -111,5 +112,49 @@ where
             kind: ErrorKind::Bug,
         }
         .set_source(Some(Box::new(error)))
+    }
+}
+
+impl ResultIntoError<()> for StatusBody<'_> {
+    fn chain_err_summary<M, F>(self, msg_fn: F) -> Result<()>
+    where
+        F: Fn() -> M,
+        M: Into<std::borrow::Cow<'static, str>>,
+    {
+        match self.kind {
+            StatusKind::Ok => Ok(()),
+            _ => Err(Error::new(msg_fn()).set_details(format!("{self:?}"))),
+        }
+    }
+
+    fn chain_err_details<M, F>(self, msg_fn: F) -> Result<()>
+    where
+        F: Fn() -> M,
+        M: Into<std::borrow::Cow<'static, str>>,
+    {
+        match self.kind {
+            StatusKind::Ok => Ok(()),
+            _ => Err(Error::new("")
+                .set_details(format!("{self:?}"))
+                .set_details(msg_fn())),
+        }
+    }
+
+    fn chain_err_kind(self, kind: ErrorKind) -> Result<()> {
+        match self.kind {
+            StatusKind::Ok => Ok(()),
+            _ => Err(Error::new("")
+                .set_details(format!("{self:?}"))
+                .set_kind(kind)),
+        }
+    }
+
+    fn chain_err_related_path(self, p: &std::path::Path) -> Result<()> {
+        match self.kind {
+            StatusKind::Ok => Ok(()),
+            _ => Err(Error::new("")
+                .set_details(format!("{self:?}"))
+                .set_related_path(Some(p))),
+        }
     }
 }

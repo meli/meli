@@ -22,11 +22,8 @@
 // In case we forget to wait some future.
 #![deny(unused_must_use)]
 
-use smallvec::SmallVec;
-#[macro_use]
-mod protocol_parser;
-pub use protocol_parser::{UntaggedResponse::*, *};
 mod mailbox;
+pub mod protocol;
 pub use mailbox::*;
 mod operations;
 pub use operations::*;
@@ -46,22 +43,19 @@ pub mod untagged;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     num::NonZeroU32,
-    str::FromStr as _,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
-    },
+    sync::{atomic::AtomicBool, Arc, Mutex},
     time::{Duration, SystemTime},
 };
 
-use fetch::{FetchStage, FetchState};
-
+use smallvec::SmallVec;
 pub extern crate imap_codec;
 use imap_codec::imap_types::{
+    self,
     command::CommandBody,
     core::Atom,
     flag::{Flag as ImapCodecFlag, StoreResponse, StoreType},
     mailbox::Mailbox as ImapTypesMailbox,
+    response::Capability,
     sequence::SequenceSet,
 };
 pub use sync::cache::ModSequence;
@@ -70,9 +64,13 @@ use crate::{
     backends::prelude::*,
     collection::Collection,
     conf::AccountSettings,
-    email::{parser::BytesExt as _, *},
+    email::{Envelope, EnvelopeHash, Flag},
     error::{ignore_not_found, Error, ErrorKind, Result},
-    imap::{protocol_parser::id_ext::IDResponse, sync::cache::ImapCache},
+    imap::{
+        fetch::{FetchStage, FetchState},
+        protocol::{id_ext::IDResponse, ImapLineSplit, SelectResponse},
+        sync::cache::ImapCache,
+    },
     text::Truncate as _,
     utils::futures::timeout,
 };
@@ -106,12 +104,6 @@ pub static SUPPORTED_CAPABILITIES: &[&str] = &[
     "UNSELECT",
 ];
 
-#[derive(Debug, Default)]
-pub struct EnvelopeCache {
-    bytes: Option<Vec<u8>>,
-    flags: Option<Flag>,
-}
-
 #[derive(Clone, Debug)]
 pub struct ImapServerConf {
     pub hostname: Secret,
@@ -126,7 +118,7 @@ pub struct ImapServerConf {
     pub timeout: Option<Duration>,
 }
 
-type Capabilities = indexmap::IndexSet<Box<[u8]>>;
+type Capabilities = indexmap::IndexSet<Capability<'static>>;
 
 #[macro_export]
 macro_rules! get_conf_val {
@@ -154,7 +146,7 @@ macro_rules! get_conf_val {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct MessageSequenceNumberMap(BTreeMap<MessageSequenceNumber, UID>);
+pub struct MessageSequenceNumberMap(BTreeMap<MessageSequenceNumber, UID>, bool);
 
 impl MessageSequenceNumberMap {
     pub fn expunge(&mut self, n: &MessageSequenceNumber) -> Option<UID> {
@@ -193,11 +185,8 @@ impl MessageSequenceNumberMap {
         self.0.last_key_value().map(|(msn, _uid)| msn)
     }
 
-    pub fn recreate_from_search_results(&mut self, response: &[u8]) -> Result<BTreeSet<UID>> {
-        let results = protocol_parser::search_results(response)?
-            .1
-            .into_iter()
-            .collect::<std::collections::BTreeSet<UID>>();
+    pub fn recreate_from_search_results(&mut self, results: Vec<NonZeroU32>) -> BTreeSet<UID> {
+        let results: BTreeSet<UID> = results.into_iter().collect();
 
         self.0.clear();
         self.0.extend(
@@ -207,7 +196,8 @@ impl MessageSequenceNumberMap {
                 .enumerate()
                 .map(|(i, uid)| (MessageSequenceNumber::new(i as u32 + 1).unwrap(), uid)),
         );
-        Ok(results)
+        self.1 = false;
+        results
     }
 
     pub fn insert(&mut self, msn: MessageSequenceNumber, uid: UID) -> bool {
@@ -215,7 +205,7 @@ impl MessageSequenceNumberMap {
             return true;
         }
         if self.0.len() + 1 != msn.get() as usize {
-            self.0.clear();
+            self.1 = true;
             return false;
         }
         self.0.insert(msn, uid);
@@ -226,8 +216,18 @@ impl MessageSequenceNumberMap {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    #[inline]
+    pub fn needs_refresh(&mut self) -> bool {
+        std::mem::replace(&mut self.1, false)
+    }
+
+    pub fn values(&self) -> impl std::iter::Iterator<Item = &UID> + '_ {
+        self.0.values()
+    }
 }
 
+#[allow(clippy::type_complexity)]
 #[derive(Debug)]
 pub struct UIDStore {
     pub is_subscribed: IsSubscribedFn,
@@ -236,21 +236,22 @@ pub struct UIDStore {
     pub server_id: Arc<Mutex<Option<IDResponse>>>,
     pub keep_offline_cache: AtomicBool,
     pub offline_cache: Arc<Mutex<Option<Box<dyn ImapCache>>>>,
-    pub preauth_capabilities: Arc<Mutex<Capabilities>>,
     pub capabilities: Arc<Mutex<Capabilities>>,
     pub hash_index: Arc<Mutex<HashMap<EnvelopeHash, (UID, MailboxHash)>>>,
     pub uid_index: Arc<Mutex<HashMap<(MailboxHash, UID), EnvelopeHash>>>,
-
-    pub byte_cache: Arc<Mutex<HashMap<UID, EnvelopeCache>>>,
+    pub byte_cache: Arc<Mutex<HashMap<(MailboxHash, UID), Vec<u8>>>>,
+    pub data_items: Arc<
+        Mutex<HashMap<(MailboxHash, UID), IndexSet<imap_types::fetch::MessageDataItem<'static>>>>,
+    >,
     pub collection: Collection,
-
-    // Offline caching
+    // Offline caching:
     pub uidvalidity: Arc<Mutex<HashMap<MailboxHash, UID>>>,
     pub envelopes: Arc<Mutex<HashMap<EnvelopeHash, sync::cache::CachedEnvelope>>>,
     pub lastseenuid: Arc<Mutex<HashMap<MailboxHash, UID>>>,
     pub modseq: Arc<Mutex<HashMap<EnvelopeHash, ModSequence>>>,
     pub highestmodseqs: Arc<Mutex<HashMap<MailboxHash, std::result::Result<ModSequence, ()>>>>,
     pub mailboxes: Arc<FutureMutex<HashMap<MailboxHash, ImapMailbox>>>,
+    pub cached_states: Arc<Mutex<HashMap<MailboxHash, sync::cache::CachedState>>>,
     pub is_online: Arc<Mutex<(SystemTime, Result<()>)>>,
     pub event_consumer: BackendEventConsumer,
     pub timeout: Option<Duration>,
@@ -272,7 +273,6 @@ impl UIDStore {
             server_id: Default::default(),
             keep_offline_cache: AtomicBool::new(keep_offline_cache),
             offline_cache: Arc::new(Mutex::new(None)),
-            preauth_capabilities: Default::default(),
             capabilities: Default::default(),
             uidvalidity: Default::default(),
             envelopes: Default::default(),
@@ -283,7 +283,9 @@ impl UIDStore {
             uid_index: Default::default(),
             byte_cache: Default::default(),
             mailboxes: Arc::new(FutureMutex::new(Default::default())),
+            cached_states: Default::default(),
             collection: Default::default(),
+            data_items: Default::default(),
             is_online: Arc::new(Mutex::new((
                 SystemTime::now(),
                 Err(Error::new("Account is uninitialised.")),
@@ -304,16 +306,26 @@ impl UIDStore {
                 let value = sync::sqlite3_cache::Sqlite3Cache::get(Arc::clone(self), None);
                 match value {
                     Err(err) => {
-                        self.keep_offline_cache.store(false, Ordering::SeqCst);
+                        self.keep_offline_cache
+                            .store(false, std::sync::atomic::Ordering::SeqCst);
                         return Err(err);
                     }
-                    Ok(val) => {
-                        **mutex = Some(val);
+                    Ok(mut val) => {
+                        match val.cached_states() {
+                            Err(err) => log::error!("Could not read sqlite3 cache: {err:?}"),
+                            Ok(v) => *self.cached_states.lock().unwrap() = v,
+                        }
+                        **mutex = Some(Box::new(val));
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    pub fn keep_offline_cache(&self) -> bool {
+        self.keep_offline_cache
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -328,12 +340,11 @@ impl MailBackend for ImapType {
     fn capabilities(&mut self) -> MailBackendCapabilities {
         let capability_names = self
             .uid_store
-            .preauth_capabilities
+            .capabilities
             .lock()
             .unwrap()
             .iter()
-            .chain(self.uid_store.capabilities.lock().unwrap().iter())
-            .map(|c| String::from_utf8_lossy(c).into())
+            .map(|c| format!("{c:?}"))
             .collect::<IndexSet<String>>();
         let mut extensions = capability_names
             .into_iter()
@@ -481,7 +492,6 @@ impl MailBackend for ImapType {
             uid_store: self.uid_store.clone(),
             batch_size: NonZeroU32::new(2_500).unwrap(),
             cache_batch_size: NonZeroU32::new(95_000).unwrap(),
-            response: Vec::with_capacity(8 * 1024),
         };
 
         Ok(Box::pin(try_fn_stream(|emitter| async move {
@@ -542,9 +552,33 @@ impl MailBackend for ImapType {
                         .collect());
                 }
             }
-            let new_mailboxes = Self::imap_mailboxes(&connection).await?;
+            let mut conn = connection.lock().await?;
+            let has_list_status: bool = conn
+                .state
+                .uid_store
+                .capabilities
+                .lock()
+                .unwrap()
+                .contains(&Capability::from(Atom::unvalidated("LIST-STATUS")));
+            if has_list_status {
+                // [ref:TODO]: (#222) imap-codec does not support "LIST Command Extensions" currently.
+                let tag = conn
+                    .send_command_raw(b"LIST \"\" \"*\" RETURN (STATUS (MESSAGES UNSEEN))")
+                    .await?;
+                conn.read_response(tag)
+                    .await?
+                    .chain_err_kind(ErrorKind::None)?;
+            } else {
+                let tag = conn.send_command(CommandBody::list("", "*")?).await?;
+                conn.read_response(tag)
+                    .await?
+                    .chain_err_kind(ErrorKind::None)?;
+            }
+            let tag = conn.send_command(CommandBody::lsub("", "*")?).await?;
+            conn.read_response(tag)
+                .await?
+                .chain_err_kind(ErrorKind::None)?;
             let mut mailboxes = uid_store.mailboxes.lock().await;
-            *mailboxes = new_mailboxes;
             for m in mailboxes.values_mut() {
                 log::trace!(
                     "mailbox: {} is_subscribed: {}",
@@ -610,8 +644,7 @@ impl MailBackend for ImapType {
                         .capabilities
                         .lock()
                         .unwrap()
-                        .iter()
-                        .any(|cap| cap.eq_ignore_ascii_case(b"IDLE"))
+                        .contains(&Capability::Idle)
                 }
                 _ => false,
             };
@@ -743,8 +776,7 @@ impl MailBackend for ImapType {
                 .capabilities
                 .lock()
                 .unwrap()
-                .iter()
-                .any(|cap| cap.eq_ignore_ascii_case(b"MOVE"));
+                .contains(&Capability::Move);
         let uids: SmallVec<[UID; 64]> = {
             let hash_index_lck = self.uid_store.hash_index.lock().unwrap();
             env_hashes
@@ -765,31 +797,35 @@ impl MailBackend for ImapType {
                     .ok_or_else(|| Error::new("Destination mailbox not found"))?;
                 mailbox.imap_path().to_string()
             };
-            let mut response = Vec::with_capacity(8 * 1024);
-            conn.select_mailbox(source_mailbox_hash, &mut response, false)
-                .await?;
+            conn.select_mailbox(source_mailbox_hash, false).await?;
             if has_move {
-                conn.send_command(CommandBody::r#move(uids.as_slice(), dest_path, true)?)
+                let tag = conn
+                    .send_command(CommandBody::r#move(uids.as_slice(), dest_path, true)?)
                     .await?;
-                conn.read_response(&mut response, RequiredResponses::empty())
-                    .await?;
+                conn.read_response(tag)
+                    .await?
+                    .chain_err_kind(ErrorKind::None)?;
             } else {
-                conn.send_command(CommandBody::copy(uids.as_slice(), dest_path, true)?)
+                let tag = conn
+                    .send_command(CommandBody::copy(uids.as_slice(), dest_path, true)?)
                     .await?;
-                conn.read_response(&mut response, RequiredResponses::empty())
-                    .await?;
+                conn.read_response(tag)
+                    .await?
+                    .chain_err_kind(ErrorKind::None)?;
                 // [ref:TODO]: check for COPYUID [RFC4315 - UIDPLUS]
                 if move_ {
-                    conn.send_command(CommandBody::store(
-                        uids.as_slice(),
-                        StoreType::Add,
-                        StoreResponse::Answer,
-                        vec![ImapCodecFlag::Deleted],
-                        true,
-                    )?)
-                    .await?;
-                    conn.read_response(&mut response, RequiredResponses::empty())
+                    let tag = conn
+                        .send_command(CommandBody::store(
+                            uids.as_slice(),
+                            StoreType::Add,
+                            StoreResponse::Answer,
+                            vec![ImapCodecFlag::Deleted],
+                            true,
+                        )?)
                         .await?;
+                    conn.read_response(tag)
+                        .await?
+                        .chain_err_kind(ErrorKind::None)?;
                 }
             }
             Ok(())
@@ -817,10 +853,8 @@ impl MailBackend for ImapType {
         };
 
         Ok(Box::pin(async move {
-            let mut response = Vec::with_capacity(8 * 1024);
             let mut conn = connection.lock().await?;
-            conn.select_mailbox(mailbox_hash, &mut response, false)
-                .await?;
+            conn.select_mailbox(mailbox_hash, false).await?;
             if flags.iter().any(<bool>::from) {
                 /* Set flags/tags to true */
                 let mut set_seen = false;
@@ -883,9 +917,10 @@ impl MailBackend for ImapType {
                         modifiers: vec![],
                     }
                 };
-                conn.send_command(command).await?;
-                conn.read_response(&mut response, RequiredResponses::empty())
-                    .await?;
+                let tag = conn.send_command(command).await?;
+                conn.read_response(tag)
+                    .await?
+                    .chain_err_kind(ErrorKind::None)?;
                 if set_seen {
                     for f in conn.state.uid_store.mailboxes.lock().await.values() {
                         if let Ok(mut counters) = f.counters.lock() {
@@ -954,9 +989,10 @@ impl MailBackend for ImapType {
                         modifiers: vec![],
                     }
                 };
-                conn.send_command(command).await?;
-                conn.read_response(&mut response, RequiredResponses::empty())
-                    .await?;
+                let tag = conn.send_command(command).await?;
+                conn.read_response(tag)
+                    .await?
+                    .chain_err_kind(ErrorKind::None)?;
                 if set_unseen {
                     for f in conn.state.uid_store.mailboxes.lock().await.values() {
                         if let Ok(mut counters) = f.counters.lock() {
@@ -997,7 +1033,6 @@ impl MailBackend for ImapType {
         let connection = self.connection.clone();
         Ok(Box::pin(async move {
             flag_future.await?;
-            let mut response = Vec::with_capacity(8 * 1024);
             let mut conn = connection.lock().await?;
             let has_uid_plus = conn
                 .state
@@ -1005,11 +1040,9 @@ impl MailBackend for ImapType {
                 .capabilities
                 .lock()
                 .unwrap()
-                .iter()
-                .any(|cap| cap.eq_ignore_ascii_case(b"UIDPLUS"));
-            conn.select_mailbox(mailbox_hash, &mut response, false)
-                .await?;
-            if has_uid_plus {
+                .contains(&Capability::UidPlus);
+            conn.select_mailbox(mailbox_hash, false).await?;
+            let tag = if has_uid_plus {
                 let uids: Vec<UID> = {
                     let hash_index_lck = uid_store.hash_index.lock().unwrap();
                     env_hashes
@@ -1026,18 +1059,13 @@ impl MailBackend for ImapType {
                 };
 
                 conn.send_command(CommandBody::ExpungeUid { sequence_set })
-                    .await?;
+                    .await?
             } else {
-                conn.send_command(CommandBody::Expunge).await?;
-            }
-            conn.read_response(&mut response, RequiredResponses::empty())
-                .await?;
-            imap_log!(
-                trace,
-                conn,
-                "EXPUNGE response: {}",
-                &String::from_utf8_lossy(&response)
-            );
+                conn.send_command(CommandBody::Expunge).await?
+            };
+            conn.read_response(tag)
+                .await?
+                .chain_err_kind(ErrorKind::None)?;
             Ok(())
         }))
     }
@@ -1100,36 +1128,33 @@ impl MailBackend for ImapType {
                 }
             }
 
-            let mut response = Vec::with_capacity(8 * 1024);
             {
                 let mut conn_lck = connection.lock().await?;
                 conn_lck.unselect().await?;
 
-                conn_lck
+                let tag = conn_lck
                     .send_command(CommandBody::create(path.as_str())?)
                     .await?;
                 conn_lck
-                    .read_response(&mut response, RequiredResponses::empty())
-                    .await?;
-                conn_lck
+                    .read_response(tag)
+                    .await?
+                    .chain_err_kind(ErrorKind::None)?;
+                let tag = conn_lck
                     .send_command(CommandBody::subscribe(path.as_str())?)
                     .await?;
                 conn_lck
-                    .read_response(&mut response, RequiredResponses::empty())
-                    .await?;
+                    .read_response(tag)
+                    .await?
+                    .chain_err_kind(ErrorKind::None)?;
             }
-            let ret: Result<()> = ImapResponse::try_from(response.as_slice())?.into();
-            ret?;
             let new_hash = MailboxHash::from_bytes(path.as_bytes());
             uid_store.mailboxes.lock().await.clear();
             Ok((
                 new_hash,
                 new_mailbox_fut?.await.map_err(|err| {
                     Error::new(format!(
-                        "Mailbox create was successful (returned `{}`) but listing mailboxes \
-                         afterwards returned `{}`",
-                        String::from_utf8_lossy(&response),
-                        err
+                        "Mailbox create was successful but listing mailboxes afterwards returned \
+                         `{err}`"
                     ))
                 })?,
             ))
@@ -1160,37 +1185,34 @@ impl MailBackend for ImapType {
                     )));
                 }
             }
-            let mut response = Vec::with_capacity(8 * 1024);
             {
                 let mut conn_lck = connection.lock().await?;
                 /* make sure mailbox is not selected before it gets deleted, otherwise
                  * connection gets dropped by server */
                 conn_lck.unselect().await?;
                 if is_subscribed {
-                    conn_lck
+                    let tag = conn_lck
                         .send_command(CommandBody::unsubscribe(imap_path.as_str())?)
                         .await?;
                     conn_lck
-                        .read_response(&mut response, RequiredResponses::empty())
-                        .await?;
+                        .read_response(tag)
+                        .await?
+                        .chain_err_kind(ErrorKind::None)?;
                 }
 
-                conn_lck
+                let tag = conn_lck
                     .send_command(CommandBody::delete(imap_path.as_str())?)
                     .await?;
                 conn_lck
-                    .read_response(&mut response, RequiredResponses::empty())
-                    .await?;
+                    .read_response(tag)
+                    .await?
+                    .chain_err_kind(ErrorKind::None)?;
             }
-            let ret: Result<()> = ImapResponse::try_from(response.as_slice())?.into();
-            ret?;
             uid_store.mailboxes.lock().await.clear();
             new_mailbox_fut?.await.map_err(|err| {
                 format!(
-                    "Mailbox delete was successful (returned `{}`) but listing mailboxes \
-                     afterwards returned `{}`",
-                    String::from_utf8_lossy(&response),
-                    err
+                    "Mailbox delete was successful but listing mailboxes afterwards returned \
+                     `{err}`",
                 )
                 .into()
             })
@@ -1213,35 +1235,32 @@ impl MailBackend for ImapType {
                 mailboxes[&mailbox_hash].imap_path().to_string()
             };
 
-            let mut response = Vec::with_capacity(8 * 1024);
             {
                 let mut conn_lck = connection.lock().await?;
-                if new_val {
+                let tag = if new_val {
                     conn_lck
                         .send_command(CommandBody::subscribe(imap_path.as_str())?)
-                        .await?;
+                        .await?
                 } else {
                     conn_lck
                         .send_command(CommandBody::unsubscribe(imap_path.as_str())?)
-                        .await?;
-                }
+                        .await?
+                };
                 conn_lck
-                    .read_response(&mut response, RequiredResponses::empty())
-                    .await?;
+                    .read_response(tag)
+                    .await?
+                    .chain_err_kind(ErrorKind::None)?;
             }
 
-            let ret: Result<()> = ImapResponse::try_from(response.as_slice())?.into();
-            if ret.is_ok() {
-                uid_store
-                    .mailboxes
-                    .lock()
-                    .await
-                    .entry(mailbox_hash)
-                    .and_modify(|entry| {
-                        let _ = entry.set_is_subscribed(new_val);
-                    });
-            }
-            ret
+            uid_store
+                .mailboxes
+                .lock()
+                .await
+                .entry(mailbox_hash)
+                .and_modify(|entry| {
+                    let _ = entry.set_is_subscribed(new_val);
+                });
+            Ok(())
         }))
     }
 
@@ -1254,9 +1273,7 @@ impl MailBackend for ImapType {
         let connection = self.connection.clone();
         let new_mailbox_fut = self.mailboxes();
         Ok(Box::pin(async move {
-            let command: CommandBody;
-            let mut response = Vec::with_capacity(8 * 1024);
-            {
+            let command: CommandBody = {
                 let mailboxes = uid_store.mailboxes.lock().await;
                 let permissions = mailboxes[&mailbox_hash].permissions();
                 if !permissions.delete_mailbox {
@@ -1276,25 +1293,22 @@ impl MailBackend for ImapType {
                 let from =
                     ImapTypesMailbox::try_from(mailboxes[&mailbox_hash].imap_path().to_string())?;
                 let to = ImapTypesMailbox::try_from(new_path.to_string())?;
-                command = CommandBody::Rename { from, to };
-            }
+                CommandBody::Rename { from, to }
+            };
             {
                 let mut conn_lck = connection.lock().await?;
-                conn_lck.send_command(command).await?;
+                let tag = conn_lck.send_command(command).await?;
                 conn_lck
-                    .read_response(&mut response, RequiredResponses::empty())
-                    .await?;
+                    .read_response(tag)
+                    .await?
+                    .chain_err_kind(ErrorKind::None)?;
             }
             let new_hash = MailboxHash::from_bytes(new_path.as_bytes());
-            let ret: Result<()> = ImapResponse::try_from(response.as_slice())?.into();
-            ret?;
             uid_store.mailboxes.lock().await.clear();
             new_mailbox_fut?.await.map_err(|err| {
                 format!(
-                    "Mailbox rename was successful (returned `{}`) but listing mailboxes \
-                     afterwards returned `{}`",
-                    String::from_utf8_lossy(&response),
-                    err
+                    "Mailbox rename was successful but listing mailboxes afterwards returned \
+                     `{err}`",
                 )
             })?;
             Ok(BackendMailbox::clone(
@@ -1364,39 +1378,25 @@ impl MailBackend for ImapType {
 
         Ok(Box::pin(async move {
             let mut conn = connection.lock().await?;
-            let mut response = Vec::with_capacity(8 * 1024);
-            conn.examine_mailbox(mailbox_hash, &mut response, false)
-                .await?;
+            conn.examine_mailbox(mailbox_hash, false).await?;
             let query_str = query_str.trim();
             let query_str_bytes = query_str.len();
             conn.send_command_raw(format!("UID SEARCH X-GM-RAW {{{query_str_bytes}}}").as_bytes())
                 .await?;
             conn.wait_for_continuation_request().await?;
-            conn.send_literal(query_str.as_bytes()).await?;
-            conn.read_response(&mut response, RequiredResponses::SEARCH)
-                .await?;
-            imap_log!(
-                trace,
-                conn,
-                "searching for {} returned: {}",
-                query_str,
-                String::from_utf8_lossy(&response)
-            );
+            conn.send_raw(query_str.as_bytes()).await?;
 
-            for l in response.split_rn() {
-                if l.starts_with(b"* SEARCH") {
-                    let uid_index = conn.state.uid_store.uid_index.lock()?;
-                    return Ok(Vec::from_iter(
-                        String::from_utf8_lossy(l[b"* SEARCH".len()..].trim())
-                            .split_whitespace()
-                            .map(UID::from_str)
-                            .filter_map(std::result::Result::ok)
-                            .filter_map(|uid| uid_index.get(&(mailbox_hash, uid)))
-                            .copied(),
-                    ));
-                }
-            }
-            Err(Error::new(String::from_utf8_lossy(&response).to_string()))
+            let (numbers, _modseq) = conn.state.last_search_results.take().expect("FIXME");
+            let results = {
+                let mailboxes = conn.state.uid_store.mailboxes.lock().await;
+                let mailbox = &mailboxes[&mailbox_hash];
+
+                numbers
+                    .into_iter()
+                    .map(|uid| email::generate_envelope_hash(mailbox.imap_path(), &uid))
+                    .collect()
+            };
+            Ok(results)
         }))
     }
 }
@@ -1525,18 +1525,17 @@ impl ImapType {
             .unwrap()
             .unwrap();
         let mut res = Vec::with_capacity(8 * 1024);
-        futures::executor::block_on(timeout(
+        let tag = futures::executor::block_on(timeout(
             self.server_conf.timeout,
             conn.send_command(CommandBody::Noop),
         ))
         .unwrap()
         .unwrap();
-        futures::executor::block_on(timeout(
-            self.server_conf.timeout,
-            conn.read_response(&mut res, RequiredResponses::empty()),
-        ))
-        .unwrap()
-        .unwrap();
+        futures::executor::block_on(timeout(self.server_conf.timeout, conn.read_response(tag)))
+            .unwrap()
+            .unwrap()
+            .chain_err_kind(ErrorKind::None)
+            .unwrap();
 
         let mut input = String::new();
         loop {
@@ -1574,105 +1573,6 @@ impl ImapType {
                 Err(error) => println!("error: {error}"),
             }
         }
-    }
-
-    pub async fn imap_mailboxes(
-        connection: &Arc<ConnectionMutex>,
-    ) -> Result<HashMap<MailboxHash, ImapMailbox>> {
-        let mut mailboxes: HashMap<MailboxHash, ImapMailbox> = Default::default();
-        let mut res = Vec::with_capacity(8 * 1024);
-        let mut conn = connection.lock().await?;
-        let has_list_status: bool = conn
-            .state
-            .uid_store
-            .capabilities
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|cap| cap.eq_ignore_ascii_case(b"LIST-STATUS"));
-        if has_list_status {
-            // [ref:TODO]: (#222) imap-codec does not support "LIST Command Extensions" currently.
-            conn.send_command_raw(b"LIST \"\" \"*\" RETURN (STATUS (MESSAGES UNSEEN))")
-                .await?;
-            conn.read_response(
-                &mut res,
-                RequiredResponses::LIST | RequiredResponses::STATUS,
-            )
-            .await?;
-        } else {
-            conn.send_command(CommandBody::list("", "*")?).await?;
-            conn.read_response(&mut res, RequiredResponses::LIST)
-                .await?;
-        }
-        imap_log!(trace, conn, "LIST reply: {}", String::from_utf8_lossy(&res));
-        for l in res.split_rn() {
-            if !l.starts_with(b"*") {
-                continue;
-            }
-            if let Ok(mut mailbox) = protocol_parser::list_mailbox_result(l).map(|(_, v)| v) {
-                if let Some(parent) = mailbox.parent {
-                    if let std::collections::hash_map::Entry::Vacant(e) = mailboxes.entry(parent) {
-                        /* Insert dummy parent entry, populating only the children field. Later
-                         * when we encounter the parent entry we will swap its children with
-                         * dummy's */
-                        e.insert(ImapMailbox {
-                            children: vec![mailbox.hash],
-                            ..ImapMailbox::default()
-                        });
-                    } else {
-                        mailboxes
-                            .entry(parent)
-                            .and_modify(|e| e.children.push(mailbox.hash));
-                    }
-                }
-                if let std::collections::hash_map::Entry::Vacant(e) = mailboxes.entry(mailbox.hash)
-                {
-                    e.insert(mailbox);
-                } else {
-                    let entry = mailboxes.entry(mailbox.hash).or_default();
-                    std::mem::swap(&mut entry.children, &mut mailbox.children);
-                    *entry = mailbox;
-                }
-            } else if let Ok(status) = protocol_parser::status_response(l).map(|(_, v)| v) {
-                if let Some(mailbox_hash) = status.mailbox {
-                    if mailboxes.contains_key(&mailbox_hash) {
-                        let entry = mailboxes.entry(mailbox_hash).or_default();
-                        let mut counters = entry.counters.lock().unwrap();
-                        if let Some(total) = status.messages {
-                            counters.total.set_not_yet_seen(total as usize);
-                        }
-                        if let Some(total) = status.unseen {
-                            counters.unseen.set_not_yet_seen(total as usize);
-                        }
-                    }
-                }
-            } else {
-                imap_log!(trace, conn, "parse error for {:?}", l);
-            }
-        }
-        mailboxes.retain(|_, v| !v.hash.is_null());
-        conn.send_command(CommandBody::lsub("", "*")?).await?;
-        conn.read_response(&mut res, RequiredResponses::LSUB)
-            .await?;
-        imap_log!(trace, conn, "LSUB reply: {}", String::from_utf8_lossy(&res));
-        for l in res.split_rn() {
-            if !l.starts_with(b"*") {
-                continue;
-            }
-            if let Ok(subscription) = protocol_parser::list_mailbox_result(l).map(|(_, v)| v) {
-                if let Some(f) = mailboxes.get_mut(&subscription.hash()) {
-                    if f.special_usage() == SpecialUsageMailbox::Normal
-                        && subscription.special_usage() != SpecialUsageMailbox::Normal
-                    {
-                        f.set_special_usage(subscription.special_usage())?;
-                    }
-                    f.is_subscribed = true;
-                }
-            } else {
-                imap_log!(trace, conn, "parse error for {:?}", l);
-            }
-        }
-        Ok(mailboxes)
     }
 
     pub fn validate_config(s: &mut AccountSettings) -> Result<()> {
@@ -1745,13 +1645,13 @@ impl ImapType {
         Ok(())
     }
 
-    pub fn capabilities(&self) -> Vec<String> {
+    pub fn capabilities(&self) -> Vec<Capability<'static>> {
         self.uid_store
             .capabilities
             .lock()
             .unwrap()
             .iter()
-            .map(|c| String::from_utf8_lossy(c).into())
-            .collect::<Vec<String>>()
+            .cloned()
+            .collect::<Vec<Capability<'static>>>()
     }
 }

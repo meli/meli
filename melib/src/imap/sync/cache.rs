@@ -19,20 +19,13 @@
  * along with meli. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use std::{
-    convert::TryFrom,
-    path::Path,
-    sync::{atomic::Ordering, Arc},
-};
+use std::{convert::TryFrom, path::Path, sync::Arc};
 
 use crate::{
     backends::{EnvelopeHashBatch, FlagOp, MailboxHash, RefreshEvent},
     email::{Envelope, EnvelopeHash},
     error::Result,
-    imap::{
-        protocol_parser::{FetchResponse, SelectResponse},
-        UIDStore, UID,
-    },
+    imap::{protocol::SelectResponse, UIDStore, UID},
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -45,10 +38,24 @@ impl From<ModSequence> for std::num::NonZeroU64 {
     }
 }
 
+impl From<std::num::NonZeroU64> for ModSequence {
+    #[inline]
+    fn from(m: std::num::NonZeroU64) -> Self {
+        Self(m)
+    }
+}
+
 impl TryFrom<i64> for ModSequence {
     type Error = ();
     fn try_from(val: i64) -> std::result::Result<Self, ()> {
-        std::num::NonZeroU64::new(val as u64)
+        Self::try_from(val as u64)
+    }
+}
+
+impl TryFrom<u64> for ModSequence {
+    type Error = ();
+    fn try_from(val: u64) -> std::result::Result<Self, ()> {
+        std::num::NonZeroU64::new(val)
             .map(|u| Ok(Self(u)))
             .unwrap_or(Err(()))
     }
@@ -68,10 +75,11 @@ pub struct CachedEnvelope {
     pub modsequence: Option<ModSequence>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CachedState {
-    pub uidvalidity: UID,
-    pub highestmodseq: Option<ModSequence>,
+    pub cached_uidvalidity: UID,
+    pub lastseenuid: UID,
+    pub cached_highestmodseq: Option<std::result::Result<ModSequence, ()>>,
 }
 
 pub trait ImapCache: Send + std::fmt::Debug {
@@ -96,12 +104,6 @@ pub trait ImapCache: Send + std::fmt::Debug {
         &mut self,
         mailbox_hash: MailboxHash,
         select_response: &SelectResponse,
-    ) -> Result<()>;
-
-    fn insert_envelopes(
-        &mut self,
-        mailbox_hash: MailboxHash,
-        fetches: &[FetchResponse<'_>],
     ) -> Result<()>;
 
     fn envelopes(
@@ -133,7 +135,7 @@ pub trait ImapCacheReset: Send + std::fmt::Debug {
 
 impl ImapCache for Arc<UIDStore> {
     fn reset(&mut self) -> Result<()> {
-        if !self.keep_offline_cache.load(Ordering::SeqCst) {
+        if !self.keep_offline_cache() {
             return Ok(());
         }
         #[cfg(feature = "sqlite3")]
@@ -144,7 +146,7 @@ impl ImapCache for Arc<UIDStore> {
     }
 
     fn mailbox_state(&mut self, mailbox_hash: MailboxHash) -> Result<Option<CachedState>> {
-        if !self.keep_offline_cache.load(Ordering::SeqCst) {
+        if !self.keep_offline_cache() {
             return Ok(None);
         }
         let mut mutex = self.offline_cache.lock().unwrap();
@@ -157,7 +159,7 @@ impl ImapCache for Arc<UIDStore> {
     }
 
     fn lastseenuid(&mut self, mailbox_hash: MailboxHash) -> Result<Option<UID>> {
-        if !self.keep_offline_cache.load(Ordering::SeqCst) {
+        if !self.keep_offline_cache() {
             return Ok(None);
         }
         let mut mutex = self.offline_cache.lock().unwrap();
@@ -174,7 +176,7 @@ impl ImapCache for Arc<UIDStore> {
         identifier: std::result::Result<UID, EnvelopeHash>,
         mailbox_hash: MailboxHash,
     ) -> Result<Option<CachedEnvelope>> {
-        if !self.keep_offline_cache.load(Ordering::SeqCst) {
+        if !self.keep_offline_cache() {
             return Ok(None);
         }
         let mut mutex = self.offline_cache.lock().unwrap();
@@ -191,7 +193,7 @@ impl ImapCache for Arc<UIDStore> {
         mailbox_hash: MailboxHash,
         refresh_events: &[(UID, RefreshEvent)],
     ) -> Result<()> {
-        if !self.keep_offline_cache.load(Ordering::SeqCst) {
+        if !self.keep_offline_cache() {
             return Ok(());
         }
         let mut mutex = self.offline_cache.lock().unwrap();
@@ -208,7 +210,7 @@ impl ImapCache for Arc<UIDStore> {
         mailbox_hash: MailboxHash,
         select_response: &SelectResponse,
     ) -> Result<()> {
-        if !self.keep_offline_cache.load(Ordering::SeqCst) {
+        if !self.keep_offline_cache() {
             return Ok(());
         }
         let mut mutex = self.offline_cache.lock().unwrap();
@@ -220,61 +222,13 @@ impl ImapCache for Arc<UIDStore> {
         Ok(())
     }
 
-    fn insert_envelopes(
-        &mut self,
-        mailbox_hash: MailboxHash,
-        fetches: &[FetchResponse<'_>],
-    ) -> Result<()> {
-        if !self.keep_offline_cache.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        let mut mutex = self.offline_cache.lock().unwrap();
-        self.init_cache(&mut mutex)?;
-
-        if let Some(ref mut cache_handle) = *mutex {
-            cache_handle.insert_envelopes(mailbox_hash, fetches)?;
-        }
-        let mut env_lck = self.envelopes.lock().unwrap();
-        let mut hash_index_lck = self.hash_index.lock().unwrap();
-        let mut uid_index_lck = self.uid_index.lock().unwrap();
-        for item in fetches {
-            if let FetchResponse {
-                uid: Some(uid),
-                message_sequence_number: _,
-                modseq,
-                flags: _,
-                body: _,
-                references: _,
-                envelope: Some(env),
-                raw_fetch_value: _,
-                bodystructure: _,
-            } = item
-            {
-                let uid = *uid;
-                let modseq = *modseq;
-                hash_index_lck.insert(env.hash(), (uid, mailbox_hash));
-                uid_index_lck.insert((mailbox_hash, uid), env.hash());
-                env_lck.insert(
-                    env.hash(),
-                    CachedEnvelope {
-                        inner: env.clone(),
-                        uid,
-                        mailbox_hash,
-                        modsequence: modseq,
-                    },
-                );
-            }
-        }
-        Ok(())
-    }
-
     fn envelopes(
         &mut self,
         mailbox_hash: MailboxHash,
         lastseenuid: UID,
         batch_size: UID,
     ) -> Result<Option<Vec<EnvelopeHash>>> {
-        if !self.keep_offline_cache.load(Ordering::SeqCst) {
+        if !self.keep_offline_cache() {
             return Ok(None);
         }
         let mut mutex = self.offline_cache.lock().unwrap();
@@ -291,7 +245,7 @@ impl ImapCache for Arc<UIDStore> {
         mailbox_hash: MailboxHash,
         select_response: &SelectResponse,
     ) -> Result<()> {
-        if !self.keep_offline_cache.load(Ordering::SeqCst) {
+        if !self.keep_offline_cache() {
             return Ok(());
         }
         let mut mutex = self.offline_cache.lock().unwrap();
@@ -309,7 +263,7 @@ impl ImapCache for Arc<UIDStore> {
         mailbox_hash: MailboxHash,
         flags: Vec<FlagOp>,
     ) -> Result<()> {
-        if !self.keep_offline_cache.load(Ordering::SeqCst) {
+        if !self.keep_offline_cache() {
             return Ok(());
         }
         let mut mutex = self.offline_cache.lock().unwrap();

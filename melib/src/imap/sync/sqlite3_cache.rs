@@ -21,7 +21,7 @@
 // SPDX-License-Identifier: EUPL-1.2 OR GPL-3.0-or-later
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -34,7 +34,7 @@ use crate::{
     error::{Error, ErrorKind, Result, ResultIntoError as _},
     imap::{
         sync::cache::{CachedEnvelope, CachedState, ImapCache, ImapCacheReset},
-        FetchResponse, ModSequence, SelectResponse, UIDStore, UID, UIDVALIDITY,
+        ModSequence, SelectResponse, UIDStore, UID, UIDVALIDITY,
     },
     utils::sqlite3::{
         self,
@@ -107,7 +107,7 @@ impl FromSql for ModSequence {
 }
 
 impl Sqlite3Cache {
-    pub fn get(uid_store: Arc<UIDStore>, data_dir: Option<&Path>) -> Result<Box<dyn ImapCache>> {
+    pub fn get(uid_store: Arc<UIDStore>, data_dir: Option<&Path>) -> Result<Self> {
         let data_dir = data_dir.map(|p| p.to_path_buf());
         let db_desc = DatabaseDescription {
             identifier: Some(uid_store.account_name.to_string().into()),
@@ -126,12 +126,30 @@ impl Sqlite3Cache {
             }
         }?;
 
-        Ok(Box::new(Self {
+        Ok(Self {
             connection,
             loaded_mailboxes: BTreeMap::default(),
             uid_store,
             data_dir,
-        }))
+        })
+    }
+
+    pub fn cached_states(&mut self) -> Result<HashMap<MailboxHash, CachedState>> {
+        let tx = self.connection.transaction()?;
+        let mut stmt = tx.prepare("SELECT mailbox_hash FROM mailbox;")?;
+
+        let hashes = stmt
+            .query_map(sqlite3::params![], |row| row.get(0))?
+            .collect::<std::result::Result<Vec<MailboxHash>, _>>()?;
+        drop(stmt);
+        drop(tx);
+        let mut ret = HashMap::default();
+        for hash in hashes {
+            if let Some(state) = self.mailbox_state(hash)? {
+                ret.insert(hash, state);
+            }
+        }
+        Ok(ret)
     }
 }
 
@@ -213,74 +231,82 @@ impl ImapCache for Sqlite3Cache {
                 row.get(3)?,
             ))
         })?;
-        if let Some(v) = ret.next() {
-            let (uidvalidity, mut lastseenuid, flags, highestmodseq): (
-                UIDVALIDITY,
-                Option<UID>,
-                Vec<u8>,
-                Option<ModSequence>,
-            ) = v?;
-            drop(ret);
-            drop(stmt);
-            let env_lastseenuid: Option<UID> = {
-                let mut stmt =
-                    tx.prepare("SELECT MAX(uid) FROM envelopes WHERE mailbox_hash = ?1;")?;
+        let Some(v) = ret.next() else {
+            return Ok(None);
+        };
+        let (uidvalidity, mut lastseenuid, flags, highestmodseq): (
+            UIDVALIDITY,
+            Option<UID>,
+            Vec<u8>,
+            Option<i64>,
+        ) = v?;
+        let env_lastseenuid: Option<UID> = {
+            let mut stmt = tx.prepare("SELECT MAX(uid) FROM envelopes WHERE mailbox_hash = ?1;")?;
 
-                let ret: Option<UID> = stmt.query_row(sqlite3::params![mailbox_hash], |row| {
-                    row.get(0).map(|i: Option<u32>| i.and_then(UID::new))
-                })?;
-                drop(stmt);
-                ret
-            };
+            let ret: Option<UID> = stmt.query_row(sqlite3::params![mailbox_hash], |row| {
+                row.get(0).map(|i: Option<u32>| i.and_then(UID::new))
+            })?;
+            drop(stmt);
+            ret
+        };
+        let highestmodseq = highestmodseq.map(|val| ModSequence::try_from(val as u64));
+        drop(ret);
+        drop(stmt);
+        if let Some(highestmodseq) = highestmodseq {
             self.uid_store
                 .highestmodseqs
                 .lock()
                 .unwrap()
                 .entry(mailbox_hash)
-                .and_modify(|entry| *entry = highestmodseq.ok_or(()))
-                .or_insert_with(|| highestmodseq.ok_or(()));
+                .and_modify(|entry| *entry = highestmodseq)
+                .or_insert_with(|| highestmodseq);
+        } else {
             self.uid_store
-                .uidvalidity
+                .highestmodseqs
                 .lock()
                 .unwrap()
-                .entry(mailbox_hash)
-                .and_modify(|entry| *entry = uidvalidity)
-                .or_insert(uidvalidity);
-            let mut tag_lck = self.uid_store.collection.tag_index.write().unwrap();
-            for f in String::from_utf8_lossy(&flags).split('\0') {
-                let hash = TagHash::from_bytes(f.as_bytes());
-                tag_lck.entry(hash).or_insert_with(|| f.to_string());
-            }
-            if lastseenuid != env_lastseenuid {
-                lastseenuid = env_lastseenuid;
-                tx.execute(
-                    "UPDATE mailbox SET max_uid=?1 where mailbox_hash = ?2;",
-                    sqlite3::params![env_lastseenuid.map(UID::get).unwrap_or(0), mailbox_hash],
-                )?;
-                tx.commit()?;
-            }
-            if let Some(lastseenuid) = lastseenuid {
-                self.uid_store
-                    .lastseenuid
-                    .lock()
-                    .unwrap()
-                    .insert(mailbox_hash, lastseenuid);
-            } else {
-                self.uid_store
-                    .lastseenuid
-                    .lock()
-                    .unwrap()
-                    .remove(&mailbox_hash);
-            }
-            let retval = CachedState {
-                highestmodseq,
-                uidvalidity,
-            };
-            self.loaded_mailboxes.insert(mailbox_hash, retval);
-            Ok(Some(retval))
-        } else {
-            Ok(None)
+                .remove(&mailbox_hash);
+        };
+        self.uid_store
+            .uidvalidity
+            .lock()
+            .unwrap()
+            .entry(mailbox_hash)
+            .and_modify(|entry| *entry = uidvalidity)
+            .or_insert(uidvalidity);
+        let mut tag_lck = self.uid_store.collection.tag_index.write().unwrap();
+        for f in String::from_utf8_lossy(&flags).split('\0') {
+            let hash = TagHash::from_bytes(f.as_bytes());
+            tag_lck.entry(hash).or_insert_with(|| f.to_string());
         }
+        if lastseenuid != env_lastseenuid {
+            lastseenuid = env_lastseenuid;
+            tx.execute(
+                "UPDATE mailbox SET max_uid=?1 where mailbox_hash = ?2;",
+                sqlite3::params![env_lastseenuid.map(UID::get).unwrap_or(0), mailbox_hash],
+            )?;
+            tx.commit()?;
+        }
+        let Some(lastseenuid) = lastseenuid else {
+            self.uid_store
+                .lastseenuid
+                .lock()
+                .unwrap()
+                .remove(&mailbox_hash);
+            return Ok(None);
+        };
+        self.uid_store
+            .lastseenuid
+            .lock()
+            .unwrap()
+            .insert(mailbox_hash, lastseenuid);
+        let retval = CachedState {
+            cached_highestmodseq: highestmodseq,
+            cached_uidvalidity: uidvalidity,
+            lastseenuid,
+        };
+        self.loaded_mailboxes.insert(mailbox_hash, retval);
+        Ok(Some(retval))
     }
 
     fn init_mailbox(
@@ -307,8 +333,6 @@ impl ImapCache for Sqlite3Cache {
             )
         })?;
 
-        let highestmodseq: Option<ModSequence> =
-            select_response.highestmodseq.transpose().unwrap_or(None);
         tx.execute(
             "INSERT OR IGNORE INTO mailbox (uidvalidity, flags, highestmodseq, mailbox_hash) \
              VALUES (?1, ?2, ?3, ?4)",
@@ -322,7 +346,9 @@ impl ImapCache for Sqlite3Cache {
                     .collect::<Vec<&str>>()
                     .join("\0")
                     .as_bytes(),
-                highestmodseq,
+                select_response
+                    .highestmodseq
+                    .map(|mseq| mseq.map(|nzero| nzero.0.get()).unwrap_or(0) as i64),
                 mailbox_hash
             ],
         )
@@ -333,11 +359,21 @@ impl ImapCache for Sqlite3Cache {
             )
         })?;
         tx.commit()?;
-        let val = CachedState {
-            highestmodseq,
-            uidvalidity,
-        };
-        self.loaded_mailboxes.insert(mailbox_hash, val);
+        if let Some(lastseenuid) = self
+            .uid_store
+            .lastseenuid
+            .lock()
+            .unwrap()
+            .get(&mailbox_hash)
+            .copied()
+        {
+            let val = CachedState {
+                cached_highestmodseq: select_response.highestmodseq,
+                cached_uidvalidity: uidvalidity,
+                lastseenuid,
+            };
+            self.loaded_mailboxes.insert(mailbox_hash, val);
+        }
         Ok(())
     }
 
@@ -346,9 +382,9 @@ impl ImapCache for Sqlite3Cache {
         mailbox_hash: MailboxHash,
         select_response: &SelectResponse,
     ) -> Result<()> {
-        if self.mailbox_state(mailbox_hash)?.is_none() {
+        let Some(cached_state) = self.mailbox_state(mailbox_hash)? else {
             return Err(Error::new("Mailbox is not in cache").set_kind(ErrorKind::NotFound));
-        }
+        };
 
         let Some(uidvalidity) = select_response.uidvalidity else {
             // Server does not support UIDVALIDITY
@@ -357,8 +393,6 @@ impl ImapCache for Sqlite3Cache {
         let tx = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let highestmodseq: Option<ModSequence> =
-            select_response.highestmodseq.transpose().unwrap_or(None);
         tx.execute(
             "UPDATE mailbox SET flags = ?1, highestmodseq = ?2, uidvalidity = ?3 where \
              mailbox_hash = ?4;",
@@ -371,7 +405,9 @@ impl ImapCache for Sqlite3Cache {
                     .collect::<Vec<&str>>()
                     .join("\0")
                     .as_bytes(),
-                highestmodseq,
+                select_response
+                    .highestmodseq
+                    .map(|mseq| mseq.map(|nzero| nzero.0.get()).unwrap_or(0) as i64),
                 uidvalidity,
                 mailbox_hash,
             ],
@@ -384,8 +420,9 @@ impl ImapCache for Sqlite3Cache {
         })?;
         tx.commit()?;
         let val = CachedState {
-            highestmodseq,
-            uidvalidity,
+            cached_highestmodseq: select_response.highestmodseq,
+            cached_uidvalidity: uidvalidity,
+            ..cached_state
         };
         self.loaded_mailboxes.insert(mailbox_hash, val);
         Ok(())
@@ -455,64 +492,6 @@ impl ImapCache for Sqlite3Cache {
             );
         }
         Ok(Some(env_hashes))
-    }
-
-    fn insert_envelopes(
-        &mut self,
-        mailbox_hash: MailboxHash,
-        fetches: &[FetchResponse<'_>],
-    ) -> Result<()> {
-        let Self {
-            ref mut connection,
-            ref uid_store,
-            loaded_mailboxes: _,
-            data_dir: _,
-        } = self;
-        let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        for item in fetches {
-            if let FetchResponse {
-                uid: Some(uid),
-                message_sequence_number: _,
-                modseq,
-                flags: _,
-                body: _,
-                references: _,
-                envelope: Some(envelope),
-                raw_fetch_value: _,
-                bodystructure: _,
-            } = item
-            {
-                let result = tx.execute(
-                    "INSERT OR REPLACE INTO envelopes (hash, uid, mailbox_hash, modsequence, \
-                     envelope) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    sqlite3::params![envelope.hash(), *uid, mailbox_hash, modseq, &envelope],
-                );
-                if let Err(err) = result {
-                    let summary = format!(
-                        "Could not insert envelope {} {} in header_cache of account {}",
-                        envelope.message_id(),
-                        envelope.hash(),
-                        uid_store.account_name
-                    );
-                    if err.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
-                        // Our only constraint is the mailbox_hash foreign key.
-                        return Err(Error::from(err)
-                            .set_summary(summary)
-                            .set_kind(ErrorKind::NotFound));
-                    }
-                    return Err(Error::from(err).set_summary(summary));
-                }
-            }
-        }
-        tx.commit()?;
-        if let Ok(Some(new_lastseenuid)) = self.lastseenuid(mailbox_hash) {
-            self.uid_store
-                .lastseenuid
-                .lock()
-                .unwrap()
-                .insert(mailbox_hash, new_lastseenuid);
-        }
-        Ok(())
     }
 
     fn update_flags(
@@ -592,10 +571,13 @@ impl ImapCache for Sqlite3Cache {
             let tx =
                 connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let mut hash_index_lck = uid_store.hash_index.lock().unwrap();
+            let mut uid_index_lck = uid_store.uid_index.lock().unwrap();
             for (uid, event) in refresh_events {
                 match &event.kind {
                     RefreshEventKind::Remove(env_hash) => {
                         hash_index_lck.remove(env_hash);
+                        uid_index_lck.remove(&(mailbox_hash, *uid));
+                        uid_store.envelopes.lock().unwrap().remove(env_hash);
                         tx.execute(
                             "DELETE FROM envelopes WHERE mailbox_hash = ?1 AND uid = ?2;",
                             sqlite3::params![mailbox_hash, *uid],
@@ -642,7 +624,127 @@ impl ImapCache for Sqlite3Cache {
                                 });
                         }
                     }
-                    _ => {}
+                    RefreshEventKind::Update(_, ref env) | RefreshEventKind::Create(ref env) => {
+                        use imap_types::fetch::MessageDataItem;
+
+                        let uid = *uid;
+                        let modsequence = uid_store
+                            .data_items
+                            .lock()
+                            .unwrap()
+                            .get(&(mailbox_hash, uid))
+                            .and_then(|items| {
+                                items.iter().find_map(|i| {
+                                    if let MessageDataItem::ModSeq(m) = i {
+                                        Some((*m).into())
+                                    } else {
+                                        None
+                                    }
+                                })
+                            });
+                        hash_index_lck.insert(env.hash(), (uid, mailbox_hash));
+                        uid_index_lck.insert((mailbox_hash, uid), env.hash());
+                        uid_store.envelopes.lock().unwrap().insert(
+                            env.hash(),
+                            CachedEnvelope {
+                                inner: *(env.clone()),
+                                uid,
+                                mailbox_hash,
+                                modsequence,
+                            },
+                        );
+                        let result = tx.execute(
+                            "INSERT OR REPLACE INTO envelopes (hash, uid, mailbox_hash, \
+                             modsequence, envelope) VALUES (?1, ?2, ?3, ?4, ?5)",
+                            sqlite3::params![env.hash(), uid, mailbox_hash, modsequence, env],
+                        );
+                        if let Err(err) = result {
+                            let summary = format!(
+                                "Could not insert envelope {} {} in header_cache of account {}",
+                                env.message_id(),
+                                env.hash(),
+                                uid_store.account_name
+                            );
+                            if err.sqlite_error_code()
+                                == Some(rusqlite::ErrorCode::ConstraintViolation)
+                            {
+                                // Our only constraint is the mailbox_hash foreign key.
+                                return Err(Error::from(err)
+                                    .set_summary(summary)
+                                    .set_kind(ErrorKind::NotFound));
+                            }
+                            return Err(Error::from(err).set_summary(summary));
+                        }
+                    }
+                    RefreshEventKind::Rename(old_hash, new_hash) => {
+                        use imap_types::fetch::MessageDataItem;
+
+                        let uid = *uid;
+                        let modsequence = uid_store
+                            .data_items
+                            .lock()
+                            .unwrap()
+                            .get(&(mailbox_hash, uid))
+                            .and_then(|items| {
+                                items.iter().find_map(|i| {
+                                    if let MessageDataItem::ModSeq(m) = i {
+                                        Some((*m).into())
+                                    } else {
+                                        None
+                                    }
+                                })
+                            });
+                        hash_index_lck.remove(old_hash);
+                        hash_index_lck.insert(*new_hash, (uid, mailbox_hash));
+                        uid_index_lck.insert((mailbox_hash, uid), *new_hash);
+                        {
+                            let mut env_lck = uid_store.envelopes.lock().unwrap();
+                            if let Some(cenv) = env_lck.remove(old_hash) {
+                                env_lck.insert(
+                                    *new_hash,
+                                    CachedEnvelope {
+                                        inner: cenv.inner,
+                                        uid,
+                                        mailbox_hash,
+                                        modsequence,
+                                    },
+                                );
+                            }
+                        }
+                        let result = tx.execute(
+                            "UPDATE envelopes SET hash = ?1, modsequence = ?2, uid = ?3 WHERE \
+                             hash = ?4",
+                            sqlite3::params![new_hash, modsequence, uid, old_hash],
+                        );
+                        if let Err(err) = result {
+                            let summary = format!(
+                                "Could not update envelope {uid:?} {old_hash:?} in header_cache \
+                                 of account {}",
+                                uid_store.account_name
+                            );
+                            if err.sqlite_error_code()
+                                == Some(rusqlite::ErrorCode::ConstraintViolation)
+                            {
+                                // Our only constraint is the mailbox_hash foreign key.
+                                return Err(Error::from(err)
+                                    .set_summary(summary)
+                                    .set_kind(ErrorKind::NotFound));
+                            }
+                            return Err(Error::from(err).set_summary(summary));
+                        }
+                    }
+                    RefreshEventKind::Rescan
+                    | RefreshEventKind::Failure(_)
+                    | RefreshEventKind::MailboxCreate(_)
+                    | RefreshEventKind::MailboxDelete(_)
+                    | RefreshEventKind::MailboxSubscribe(_)
+                    | RefreshEventKind::MailboxUnsubscribe(_) => {}
+                    RefreshEventKind::MailboxRename {
+                        old_mailbox_hash: _,
+                        new_mailbox: _,
+                    } => {
+                        // TODO
+                    }
                 }
             }
             tx.commit()?;

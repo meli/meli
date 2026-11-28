@@ -22,15 +22,12 @@
 use std::sync::Arc;
 
 use imap_codec::imap_types::{command::CommandBody, fetch::MessageDataItemName};
+use imap_types::fetch::MessageDataItem;
 
 use crate::{
     backends::prelude::*,
     error::{Error, ErrorKind, Result},
-    imap::{
-        connection::ConnectionMutex,
-        protocol_parser::{self, FetchResponse, RequiredResponses},
-        UIDStore, UID,
-    },
+    imap::{connection::ConnectionMutex, UIDStore, UID},
 };
 
 /// Fetch a [`UID`] as bytes.
@@ -58,19 +55,16 @@ impl ImapOp {
     }
 
     pub async fn fetch(self) -> Result<Vec<u8>> {
-        let mut response = Vec::with_capacity(8 * 1024);
         let mut use_body = false;
-        let (_uid, _flags, body) = loop {
+        let body = loop {
             {
                 let mut conn = self.connection.lock().await?;
                 conn.connect().await?;
-                conn.examine_mailbox(self.mailbox_hash, &mut response, false)
-                    .await?;
-                conn.send_command(CommandBody::fetch(
-                    self.uid,
-                    vec![
-                        MessageDataItemName::Flags,
-                        if use_body {
+                conn.examine_mailbox(self.mailbox_hash, false).await?;
+                let tag = conn
+                    .send_command(CommandBody::fetch(
+                        self.uid,
+                        vec![if use_body {
                             MessageDataItemName::BodyExt {
                                 section: None,
                                 partial: None,
@@ -78,91 +72,84 @@ impl ImapOp {
                             }
                         } else {
                             MessageDataItemName::Rfc822
-                        },
-                    ],
-                    true,
-                )?)
-                .await?;
-                conn.read_response(
-                    &mut response,
-                    RequiredResponses::FETCH_FLAGS | RequiredResponses::FETCH_BODY,
-                )
-                .await?;
+                        }],
+                        true,
+                    )?)
+                    .await?;
+                conn.read_response(tag)
+                    .await?
+                    .chain_err_kind(ErrorKind::None)?;
             }
-            log::trace!(
-                "fetch response is {} bytes and {} lines",
-                response.len(),
-                String::from_utf8_lossy(&response).lines().count()
-            );
-            let mut results = protocol_parser::fetch_responses(&response)?.1;
-            if results.len() > 1 {
-                return Err(
-                    Error::new(format!("Invalid/unexpected response: {response:?}"))
-                        .set_summary(format!("Message with UID {} was not found.", self.uid))
-                        .set_kind(ErrorKind::ProtocolError),
-                );
-            }
-            let Some(fetch_response) = results.pop() else {
-                // https://datatracker.ietf.org/doc/html/rfc3501#section-6.4.8:
-                //
-                // A non-existent unique identifier is ignored without any error message
-                // generated. Thus, it is possible for a UID FETCH command to return an OK
-                // without any data or a UID COPY or UID STORE to return an OK without
-                // performing any operations.
+            let data_items_lck = self.uid_store.data_items.lock().unwrap();
+            let Some(data_items) = data_items_lck.get(&(self.mailbox_hash, self.uid)) else {
                 return Err(Error::new("Not found")
                     .set_summary(format!("Message with UID {} was not found.", self.uid))
                     .set_kind(ErrorKind::NotFound));
             };
-            let FetchResponse {
-                uid: Some(_uid),
-                flags: _flags,
-                body: Some(body),
-                ..
-            } = fetch_response
-            else {
-                if !use_body {
+            let body = if use_body {
+                let Some(MessageDataItem::BodyExt { data, .. }) = data_items.iter().find(|i| {
+                    matches!(
+                        i,
+                        MessageDataItem::BodyExt {
+                            section: None,
+                            origin: None,
+                            ..
+                        }
+                    )
+                }) else {
+                    // https://datatracker.ietf.org/doc/html/rfc3501#section-6.4.8:
+                    //
+                    // A non-existent unique identifier is ignored without any error message
+                    // generated. Thus, it is possible for a UID FETCH command to return an OK
+                    // without any data or a UID COPY or UID STORE to return an OK without
+                    // performing any operations.
+                    return Err(Error::new("Not found")
+                        .set_summary(format!("Message with UID {} was not found.", self.uid))
+                        .set_kind(ErrorKind::NotFound));
+                };
+
+                data.0
+                    .as_ref()
+                    .map(|istring| istring.as_ref().to_vec())
+                    .unwrap_or_default()
+            } else {
+                let Some(MessageDataItem::Rfc822(body)) = data_items
+                    .iter()
+                    .find(|i| matches!(i, MessageDataItem::Rfc822(_)))
+                else {
                     use_body = true;
                     continue;
-                }
-                return Err(Error::new("Invalid/unexpected response from server")
-                    .set_summary(format!("Message with UID {} was not found.", self.uid))
-                    .set_details(format!("Full response: {fetch_response:?}"))
-                    .set_kind(ErrorKind::ProtocolError));
+                };
+                body.0
+                    .as_ref()
+                    .map(|istring| istring.as_ref().to_vec())
+                    .unwrap_or_default()
             };
-            break (_uid, _flags, body);
+            break body;
         };
-        if _uid != self.uid {
-            return Err(Error::new("Invalid/unexpected response from server")
-                .set_summary(format!("Message with UID {} was not found.", self.uid))
-                .set_details(format!(
-                    "Requested UID {} but UID FETCH response was for UID {}. Full response: {:?}",
-                    self.uid,
-                    _uid,
-                    String::from_utf8_lossy(&response)
-                ))
-                .set_kind(ErrorKind::ProtocolError));
-        }
         let mut bytes_cache = self.uid_store.byte_cache.lock()?;
-        let cache = bytes_cache.entry(self.uid).or_default();
-        if let Some((_flags, _)) = _flags {
-            cache.flags = Some(_flags);
-        }
-        cache.bytes = Some(body.to_vec());
-        Ok(body.to_vec())
+        let cache = bytes_cache
+            .entry((self.mailbox_hash, self.uid))
+            .or_default();
+        *cache = body.clone();
+        Ok(body)
     }
 
     pub async fn as_bytes(&self) -> Result<Vec<u8>> {
         let exists_in_cache = {
-            let mut bytes_cache = self.uid_store.byte_cache.lock()?;
-            let cache = bytes_cache.entry(self.uid).or_default();
-            cache.bytes.is_some()
+            self.uid_store
+                .byte_cache
+                .lock()?
+                .contains_key(&(self.mailbox_hash, self.uid))
         };
         if !exists_in_cache {
             return self.clone().fetch().await;
         }
         let mut bytes_cache = self.uid_store.byte_cache.lock()?;
-        let cache = bytes_cache.entry(self.uid).or_default();
-        let ret = cache.bytes.clone().unwrap();
+        let cache = bytes_cache
+            .entry((self.mailbox_hash, self.uid))
+            .or_default();
+        let ret = cache.clone();
         Ok(ret)
     }
 }
