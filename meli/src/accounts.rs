@@ -318,15 +318,19 @@ impl Account {
             }
             if let Some(conf) = self.settings.mailbox_confs.get_mut(f.path()) {
                 mailbox_conf_hash_set.remove(f.path());
-                conf.mailbox_conf.usage = if f.special_usage() != SpecialUsageMailbox::Normal {
-                    Some(f.special_usage())
+                if let Some(override_usage) = conf.mailbox_conf.usage {
+                    let _ = f.set_special_usage(override_usage);
                 } else {
-                    let tmp = SpecialUsageMailbox::detect_usage(f.name());
-                    if let Some(tmp) = tmp.filter(|&v| v != SpecialUsageMailbox::Normal) {
-                        let _ = f.set_special_usage(tmp);
-                    }
-                    tmp
-                };
+                    conf.mailbox_conf.usage = if f.special_usage() != SpecialUsageMailbox::Normal {
+                        Some(f.special_usage())
+                    } else {
+                        let tmp = SpecialUsageMailbox::detect_usage(f.name());
+                        if let Some(tmp) = tmp.filter(|&v| v != SpecialUsageMailbox::Normal) {
+                            let _ = f.set_special_usage(tmp);
+                        }
+                        tmp
+                    };
+                }
                 match conf.mailbox_conf.usage {
                     Some(SpecialUsageMailbox::Sent) => {
                         self.settings.sent_mailbox = Some(f.hash());
