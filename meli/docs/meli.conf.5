@@ -1760,7 +1760,7 @@ command.
 Example:
 .Bd -literal
 [pager]
-named_filters = { diff = "pygmentize -l diff -f 256", par = "par 72" }
+named_filters = { bat = "bat --language Diff --force-colorization --paging=never --wrap=never --style=plain --theme=Nord", pygmentize = "pygmentize -l diff -f 256", par = "par 72" }
 .Ed
 .It Ic format_flowed Ar boolean
 .Pq Em optional
