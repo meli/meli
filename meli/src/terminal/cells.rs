@@ -422,13 +422,15 @@ impl CellBuffer {
                 self.dirty_bitmap.set(x, y);
             }
         }
-        for y in top..=(scroll_region.bottom - offset) {
-            for x in l..r {
-                let temp = self[(x, y)];
-                self[(x, y)] = self[(x, y + offset)];
-                self[(x, y + offset)] = temp;
-                self.dirty_bitmap.set(x, y);
-                self.dirty_bitmap.set(x, y + offset);
+        if let Some(bottom) = scroll_region.bottom.checked_sub(offset) {
+            for y in top..=bottom.max(top) {
+                for x in l..r {
+                    let temp = self[(x, y)];
+                    self[(x, y)] = self[(x, y + offset)];
+                    self[(x, y + offset)] = temp;
+                    self.dirty_bitmap.set(x, y);
+                    self.dirty_bitmap.set(x, y + offset);
+                }
             }
         }
     }
@@ -471,10 +473,12 @@ impl CellBuffer {
     ///  | 666666666666 |            | 555555555555 |
     ///  ```
     pub fn scroll_down(&mut self, scroll_region: &ScrollRegion, top: usize, offset: usize) {
-        for y in (scroll_region.bottom - offset + 1)..=scroll_region.bottom {
-            for x in 0..self.size().0 {
-                self[(x, y)] = Cell::default();
-                self.dirty_bitmap.set(x, y);
+        if let Some(top) = scroll_region.bottom.checked_sub(offset) {
+            for y in (top + 1).min(scroll_region.bottom)..=scroll_region.bottom {
+                for x in 0..self.size().0 {
+                    self[(x, y)] = Cell::default();
+                    self.dirty_bitmap.set(x, y);
+                }
             }
         }
 
