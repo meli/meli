@@ -770,12 +770,52 @@ pub mod tests {
         smtp::*,
         utils::logging::{LogLevel, Logger},
     };
+    use tempfile::TempDir;
 
     use super::server::*;
 
+    struct SmtpTest {
+        _logger: Logger,
+        _temp_dir: TempDir,
+    }
+
+    fn setup() -> SmtpTest {
+        let _logger = Logger::new_with(LogLevel::TRACE, true);
+        let temp_dir = TempDir::new().unwrap();
+
+        for var in [
+            "HOME",
+            "XDG_CACHE_HOME",
+            "XDG_STATE_HOME",
+            "XDG_CONFIG_DIRS",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_DIRS",
+            "XDG_DATA_HOME",
+        ] {
+            std::env::remove_var(var);
+        }
+        for (var, dir) in [
+            ("HOME", temp_dir.path().to_path_buf()),
+            ("XDG_CACHE_HOME", temp_dir.path().join(".cache")),
+            ("XDG_STATE_HOME", temp_dir.path().join(".local/state")),
+            ("XDG_CONFIG_HOME", temp_dir.path().join(".config")),
+            ("XDG_DATA_HOME", temp_dir.path().join(".local/share")),
+        ] {
+            std::fs::create_dir_all(&dir).unwrap_or_else(|err| {
+                panic!("Could not create {} path, {}: {}", var, dir.display(), err);
+            });
+            std::env::set_var(var, &dir);
+        }
+
+        SmtpTest {
+            _logger,
+            _temp_dir: temp_dir,
+        }
+    }
+
     /// Run a simple SMTP transaction without credential authentication.
     pub fn run_smtp_transaction() {
-        let mut _logger = Logger::new_with(LogLevel::TRACE, true);
+        let _test = setup();
         let (server_event_sender, server_event_receiver) = unbounded();
         let server = SmtpServer::new(
             server_event_receiver,
@@ -880,7 +920,7 @@ hello world.
     }
 
     pub fn run_smtp_pipelining() {
-        let mut _logger = Logger::new_with(LogLevel::TRACE, true);
+        let _test = setup();
         let (server_event_sender, server_event_receiver) = unbounded();
         let server = SmtpServer::new(
             server_event_receiver,
@@ -1008,7 +1048,7 @@ hello world.
     }
 
     pub fn run_smtp_auth_methods() {
-        let mut _logger = Logger::new_with(LogLevel::TRACE, true);
+        let _test = setup();
         let (server_event_sender, server_event_receiver) = unbounded();
         let server = SmtpServer::new(
             server_event_receiver,
