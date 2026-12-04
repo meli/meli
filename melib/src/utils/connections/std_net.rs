@@ -135,6 +135,12 @@ impl HappyEyeballs {
             }
         };
         match sock.connect(&saddr) {
+            Err(e) if e.raw_os_error() == Some(libc::EISCONN) => {
+                match sock.set_nonblocking(false) {
+                    Ok(()) => return AddOutcome::Connected(sock.into()),
+                    Err(e) => self.set_error(e),
+                }
+            }
             Ok(()) => match sock.set_nonblocking(false) {
                 Ok(()) => return AddOutcome::Connected(sock.into()),
                 Err(e) => self.set_error(e),
@@ -179,12 +185,17 @@ impl HappyEyeballs {
                 Ok(_) => {}
             }
             match sock.connect(&sock_addr) {
-                Err(err) => self.set_error(err),
+                Err(e) if e.raw_os_error() == Some(libc::EISCONN) => {
+                    if let Some(tcp) = self.socket_into_blocking_tcp_stream(sock) {
+                        return Ok(Some(tcp));
+                    }
+                }
                 Ok(()) => {
                     if let Some(tcp) = self.socket_into_blocking_tcp_stream(sock) {
                         return Ok(Some(tcp));
                     }
                 }
+                Err(err) => self.set_error(err),
             }
         }
         Ok(None)
