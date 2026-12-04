@@ -954,9 +954,12 @@ pub mod server {
 
     #[derive(Debug)]
     pub enum ServerEvent {
-        New(Box<Mail>),
-        SetFlags(String, FlagOp),
-        Destroy(Id<email::EmailObject>),
+        New(Box<Mail>, futures::channel::oneshot::Sender<()>),
+        SetFlags(String, FlagOp, futures::channel::oneshot::Sender<()>),
+        Destroy(
+            Id<email::EmailObject>,
+            futures::channel::oneshot::Sender<()>,
+        ),
         Quit,
     }
 
@@ -1154,7 +1157,7 @@ pub mod server {
                             ServerEvent::Quit => {
                                 return Ok(());
                             }
-                            ServerEvent::New(mail) => {
+                            ServerEvent::New(mail, s) => {
                                 let new_state = {
                                     let mut state = state.lock().unwrap();
                                     state.insert_email(mail)
@@ -1181,8 +1184,10 @@ pub mod server {
                                     event_stream.write_all(b"\r\n\r\n").await?;
                                     event_stream.flush().await?;
                                 }
+
+                                _ = s.send(());
                             }
-                            ServerEvent::SetFlags(msgid, flag_op) => {
+                            ServerEvent::SetFlags(msgid, flag_op, s) => {
                                 let new_state = {
                                     let mut state = state.lock().unwrap();
                                     state.set_flags(
@@ -1212,8 +1217,9 @@ pub mod server {
                                     event_stream.write_all(b"\r\n\r\n").await?;
                                     event_stream.flush().await?;
                                 }
+                                _ = s.send(());
                             }
-                            ServerEvent::Destroy(mail_id) => {
+                            ServerEvent::Destroy(mail_id, s) => {
                                 let new_state = {
                                     let mut state = state.lock().unwrap();
                                     state.destroy_email(mail_id)
@@ -1240,6 +1246,7 @@ pub mod server {
                                     event_stream.write_all(b"\r\n\r\n").await?;
                                     event_stream.flush().await?;
                                 }
+                                _ = s.send(());
                             }
                         }
                     }
@@ -1411,9 +1418,14 @@ hello world.
                 let res = res.unwrap();
                 assert_eq!(res, vec![]);
             }
-            server_event_sender
-                .unbounded_send(ServerEvent::New(new_mail))
-                .unwrap();
+            {
+                let (s, r) = futures::channel::oneshot::channel();
+                server_event_sender
+                    .unbounded_send(ServerEvent::New(new_mail, s))
+                    .unwrap();
+
+                r.await.unwrap();
+            }
             jmap.refresh(inbox_hash).unwrap().await.unwrap();
             let env_1 = {
                 let events = backend_event_queue
@@ -1453,9 +1465,13 @@ hello world.
                 .next()
                 .unwrap()
                 .clone();
-            server_event_sender
-                .unbounded_send(ServerEvent::Destroy(id_1))
-                .unwrap();
+            {
+                let (s, r) = futures::channel::oneshot::channel();
+                server_event_sender
+                    .unbounded_send(ServerEvent::Destroy(id_1, s))
+                    .unwrap();
+                r.await.unwrap();
+            }
             jmap.refresh(inbox_hash).unwrap().await.unwrap();
             {
                 let events = backend_event_queue
@@ -1619,9 +1635,13 @@ hello world.
                 let res = res.unwrap();
                 assert_eq!(res, vec![]);
             }
-            server_event_sender
-                .unbounded_send(ServerEvent::New(new_mail))
-                .unwrap();
+            {
+                let (s, r) = futures::channel::oneshot::channel();
+                server_event_sender
+                    .unbounded_send(ServerEvent::New(new_mail, s))
+                    .unwrap();
+                r.await.unwrap();
+            }
             let watch_fut = jmap.watch().unwrap().into_future();
             let (backend_event, watch_fut) = watch_fut.await;
             let env_1 = {
@@ -1639,12 +1659,17 @@ hello world.
                 assert_eq!(res.len(), 1);
                 assert_eq!(res[0].hash(), env_1.hash());
             }
-            server_event_sender
-                .unbounded_send(ServerEvent::SetFlags(
-                    "h2g7f.z0gy2pgaen5m@example.com".to_string(),
-                    FlagOp::Set(Flag::SEEN),
-                ))
-                .unwrap();
+            {
+                let (s, r) = futures::channel::oneshot::channel();
+                server_event_sender
+                    .unbounded_send(ServerEvent::SetFlags(
+                        "h2g7f.z0gy2pgaen5m@example.com".to_string(),
+                        FlagOp::Set(Flag::SEEN),
+                        s,
+                    ))
+                    .unwrap();
+                r.await.unwrap();
+            }
             let (backend_event, _watch_fut) = watch_fut.into_future().await;
             {
                 let Some(Ok(BackendEvent::Refresh(refresh_event))) = backend_event else {
@@ -1668,9 +1693,13 @@ hello world.
                 .next()
                 .unwrap()
                 .clone();
-            server_event_sender
-                .unbounded_send(ServerEvent::Destroy(id_1))
-                .unwrap();
+            {
+                let (s, r) = futures::channel::oneshot::channel();
+                server_event_sender
+                    .unbounded_send(ServerEvent::Destroy(id_1, s))
+                    .unwrap();
+                r.await.unwrap();
+            }
             jmap.refresh(inbox_hash).unwrap().await.unwrap();
             {
                 let events = backend_event_queue
