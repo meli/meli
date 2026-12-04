@@ -53,6 +53,7 @@ pub struct Pager {
 
     colors: ThemeAttribute,
     initialised: bool,
+    filter_cmd: Option<String>,
     show_scrollbar: bool,
     /// At the last draw, were the visible columns plus horizontal cursor less
     /// than total width? Used to decide whether to accept `scroll_right`
@@ -85,6 +86,7 @@ impl Clone for Pager {
             dirty: true,
             colors: self.colors,
             initialised: false,
+            filter_cmd: self.filter_cmd.clone(),
             show_scrollbar: self.show_scrollbar,
             cols_lt_width: self.cols_lt_width,
             rows_lt_height: self.rows_lt_height,
@@ -189,50 +191,41 @@ impl Pager {
         text: String,
         context: &Context,
         cursor_pos: Option<usize>,
-        mut width: Option<usize>,
         colors: ThemeAttribute,
     ) -> Self {
-        let pager_filter: Option<&String> = context.settings.pager.filter.as_ref();
-
-        let pager_minimum_width: usize = context.settings.pager.minimum_width;
-
-        let reflow: Reflow = if context.settings.pager.split_long_lines {
-            Reflow::All
-        } else {
-            Reflow::No
-        };
-
-        if let Some(ref mut width) = width.as_mut() {
-            if **width < pager_minimum_width {
-                **width = pager_minimum_width;
-            }
-        }
-
-        let mut ret = Self {
+        Self {
             text,
             text_lines: vec![],
-            reflow,
+            reflow: if context.settings.pager.split_long_lines {
+                Reflow::All
+            } else {
+                Reflow::No
+            },
             cursor: (0, cursor_pos.unwrap_or(0)),
             height: 1,
             width: 1,
-            minimum_width: pager_minimum_width,
+            minimum_width: context.settings.pager.minimum_width,
             initialised: false,
             dirty: true,
             id: ComponentId::default(),
             filtered_content: None,
+            filter_cmd: context.settings.pager.filter.clone(),
             colors,
             ..Default::default()
-        };
-
-        if let Some(bin) = pager_filter {
-            ret.filter(bin, context);
         }
-
-        ret
     }
 
     pub fn filter(&mut self, cmd: &str, context: &Context) {
-        async fn filter_fut(bin: String, text: String, tab_width: u8) -> Result<EmbeddedGrid> {
+        if !self.initialised {
+            self.filter_cmd = Some(cmd.to_string());
+            return;
+        }
+        async fn filter_fut(
+            bin: String,
+            text: String,
+            tab_width: u8,
+            (cols, rows): (usize, usize),
+        ) -> Result<EmbeddedGrid> {
             use std::{
                 io::Write as _,
                 process::{Command, Stdio},
@@ -262,15 +255,22 @@ impl Pager {
             let mut dev_null = std::fs::File::open("/dev/null")?;
             let mut embedded = EmbeddedGrid::new();
             embedded.set_tab_width(tab_width);
-            embedded.set_terminal_size(80, 20);
+            embedded.set_terminal_size(cols, rows);
 
             for b in stdout {
                 embedded.process_byte(&mut dev_null, b);
             }
             Ok(embedded)
         }
+        self.draw_lines_up_to(None, None);
         let tab_width = context.settings.terminal.tab_width;
-        let fut = Box::pin(filter_fut(cmd.to_string(), self.text.clone(), tab_width));
+        let size = self.size();
+        let fut = Box::pin(filter_fut(
+            cmd.to_string(),
+            self.text.clone(),
+            tab_width,
+            size,
+        ));
         let handle = context.main_loop_handler.job_executor.spawn(
             format!("Running pager filter {cmd}").into(),
             fut,
@@ -327,39 +327,39 @@ impl Pager {
                 }
             }
             self.draw_lines_up_to(
-                grid,
-                area,
-                context,
-                self.cursor.1 + Self::PAGES_AHEAD_TO_RENDER_NO * area.height(),
+                Some(area.height()),
+                Some(self.cursor.1 + Self::PAGES_AHEAD_TO_RENDER_NO * area.height()),
             );
         }
         self.draw_page(grid, area, context);
 
         self.initialised = true;
+
+        if let Some(filter_cmd) = self.filter_cmd.take() {
+            self.filter(&filter_cmd, context);
+            self.filter_cmd = Some(filter_cmd);
+        }
     }
 
-    pub fn draw_lines_up_to(
-        &mut self,
-        _grid: &mut CellBuffer,
-        area: Area,
-        _context: &mut Context,
-        up_to: usize,
-    ) {
+    pub fn draw_lines_up_to(&mut self, visible_rows: Option<usize>, up_to: Option<usize>) {
         if self.line_breaker.is_finished() || self.filtered_content.is_some() {
             return;
         }
         let old_lines_no = self.text_lines.len();
-        if up_to == 0 {
-            self.text_lines.extend(self.line_breaker.by_ref());
-        } else {
-            if old_lines_no >= up_to + area.height() {
-                return;
+        if let Some(up_to) = up_to {
+            if let Some(height) = visible_rows {
+                if old_lines_no >= up_to + height {
+                    return;
+                }
+                let new_lines_no = (up_to + height) - old_lines_no;
+                self.text_lines
+                    .extend(self.line_breaker.by_ref().take(new_lines_no));
+            } else {
+                self.text_lines.extend(self.line_breaker.by_ref());
             }
-            let new_lines_no = (up_to + area.height()) - old_lines_no;
-            self.text_lines
-                .extend(self.line_breaker.by_ref().take(new_lines_no));
-        };
-        let new_lines_no = self.text_lines.len() - old_lines_no;
+        } else {
+            self.text_lines.extend(self.line_breaker.by_ref());
+        }
         if let Some(ref mut search) = self.search {
             use melib::text::search::KMP as _;
             for (y, l) in self.text_lines.iter().enumerate().skip(old_lines_no) {
@@ -371,7 +371,7 @@ impl Pager {
                 );
             }
         }
-        self.height += new_lines_no;
+        self.height = self.text_lines.len();
     }
 
     fn draw_page(&mut self, grid: &mut CellBuffer, area: Area, context: &mut Context) {
@@ -653,10 +653,8 @@ impl Component for Pager {
                         self.cursor.1 = self.height.saturating_sub(1);
                     }
                     self.draw_lines_up_to(
-                        grid,
-                        area,
-                        context,
-                        self.cursor.1 + Self::PAGES_AHEAD_TO_RENDER_NO * rows,
+                        Some(area.height()),
+                        Some(self.cursor.1 + Self::PAGES_AHEAD_TO_RENDER_NO * rows),
                     );
                 }
                 PageMovement::PageDown(multiplier) => {
@@ -668,10 +666,8 @@ impl Component for Pager {
                         self.cursor.1 = (self.height / rows) * rows;
                     }
                     self.draw_lines_up_to(
-                        grid,
-                        area,
-                        context,
-                        self.cursor.1 + Self::PAGES_AHEAD_TO_RENDER_NO * rows,
+                        Some(area.height()),
+                        Some(self.cursor.1 + Self::PAGES_AHEAD_TO_RENDER_NO * rows),
                     );
                 }
                 PageMovement::Right(amount) => {
@@ -688,7 +684,7 @@ impl Component for Pager {
                     self.cursor.1 = 0;
                 }
                 PageMovement::End => {
-                    self.draw_lines_up_to(grid, area, context, 0);
+                    self.draw_lines_up_to(Some(area.height()), None);
                     self.cursor.1 = self.height.saturating_sub(1);
                 }
             }
@@ -979,7 +975,7 @@ impl Component for Pager {
                 return true;
             }
             UIEvent::Action(Action::View(ViewAction::Filter(Some(ref cmd)))) => {
-                self.filter(cmd, context);
+                self.filter_cmd = Some(cmd.to_string());
                 self.initialised = false;
                 self.dirty = true;
                 return true;
@@ -1066,6 +1062,7 @@ impl Component for Pager {
                 return true;
             }
             UIEvent::Input(Key::Esc) if self.filtered_content.is_some() => {
+                self.filter_cmd = None;
                 self.filtered_content = None;
                 self.initialised = false;
                 self.dirty = true;

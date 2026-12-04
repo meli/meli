@@ -1048,10 +1048,9 @@ impl Component for EnvelopeView {
                 text,
                 context,
                 Some(cursor_pos),
-                None,
                 self.view_settings.body_theme,
             );
-            if let Some(ref filter) = self.view_settings.pager_filter {
+            if let Some(filter) = &self.view_settings.pager_filter {
                 self.pager.filter(filter, context);
             }
         }

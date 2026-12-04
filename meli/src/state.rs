@@ -1222,7 +1222,6 @@ impl State {
                             m,
                             &self.context,
                             None,
-                            None,
                             crate::conf::theme_value(&self.context, "theme_default"),
                         )
                         .with_title(manpage.to_string())
