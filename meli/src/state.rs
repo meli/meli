@@ -1423,9 +1423,9 @@ impl State {
                 let msg = format!(
                     "{}: {}{}{}",
                     self.context.accounts[&account_hash].name(),
-                    description.as_str(),
+                    description,
                     if content.is_some() { ": " } else { "" },
-                    content.as_ref().map(|s| s.as_str()).unwrap_or("")
+                    content.as_deref().unwrap_or("")
                 );
                 log::log!(level.into(), "{msg}");
                 self.show_display_message(msg);

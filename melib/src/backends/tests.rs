@@ -20,6 +20,8 @@
 //
 // SPDX-License-Identifier: EUPL-1.2 OR GPL-3.0-or-later
 
+use std::borrow::Cow;
+
 use crate::{
     backends::{
         AccountHash, BackendEvent, EnvelopeHash, LazyCountSet, MailboxHash, RefreshEvent,
@@ -45,12 +47,12 @@ fn test_lazy_count_set() {
 #[test]
 fn test_backend_event_flatten() {
     const NOTICE: BackendEvent = BackendEvent::Notice {
-        description: String::new(),
+        description: Cow::Borrowed(""),
         content: None,
         level: LogLevel::ERROR,
     };
     const ACS: BackendEvent = BackendEvent::AccountStateChange {
-        message: std::borrow::Cow::<'static, str>::Borrowed(""),
+        message: Cow::Borrowed(""),
     };
     const REFRESH_1: RefreshEvent = RefreshEvent {
         account_hash: AccountHash(0),

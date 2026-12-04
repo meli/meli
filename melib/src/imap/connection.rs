@@ -1069,8 +1069,8 @@ impl ImapConnection {
                             (self.state.uid_store.event_consumer)(
                                 self.state.uid_store.account_hash,
                                 BackendEvent::Notice {
-                                    description: response_code.to_string(),
-                                    content: last_cmd,
+                                    description: response_code.to_string().into(),
+                                    content: last_cmd.map(Into::into),
                                     level: LogLevel::ERROR,
                                 },
                             );

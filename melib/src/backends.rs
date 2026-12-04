@@ -282,8 +282,8 @@ impl Backends {
 #[derive(Clone, Eq, PartialEq)]
 pub enum BackendEvent {
     Notice {
-        description: String,
-        content: Option<String>,
+        description: Cow<'static, str>,
+        content: Option<Cow<'static, str>>,
         level: LogLevel,
     },
     Refresh(RefreshEvent),
@@ -328,8 +328,8 @@ impl std::fmt::Debug for BackendEvent {
 impl From<Error> for BackendEvent {
     fn from(val: Error) -> Self {
         Self::Notice {
-            description: val.summary.to_string(),
-            content: Some(val.to_string()),
+            description: val.summary.to_string().into(),
+            content: Some(val.to_string().into()),
             level: LogLevel::ERROR,
         }
     }
