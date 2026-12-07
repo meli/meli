@@ -240,10 +240,18 @@ impl JobManager {
             {
                 let area = self.data_columns.columns[4].area().nth_row(idx);
                 self.data_columns.columns[4].grid_mut().write_string(
-                    &if e.finished().is_some() {
-                        Cow::Owned(format!("{:?}", e.succeeded()))
+                    if e.finished().is_some() {
+                        if e.panicked() {
+                            "panicked"
+                        } else {
+                            if e.succeeded() {
+                                "true"
+                            } else {
+                                "false"
+                            }
+                        }
                     } else {
-                        Cow::Borrowed("-")
+                        "-"
                     },
                     &self.theme_default,
                     area,

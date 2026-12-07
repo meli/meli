@@ -40,8 +40,9 @@ use crossbeam::{
     sync::{Parker, Unparker},
 };
 pub use futures::channel::oneshot;
+use futures::FutureExt as _;
 use indexmap::IndexMap;
-use melib::{utils::datetime, UnixTimestamp};
+use melib::{error::Error, utils::datetime, UnixTimestamp};
 use uuid::Uuid;
 
 use crate::types::{StatusEvent, ThreadEvent, UIEvent};
@@ -65,31 +66,46 @@ impl From<bool> for IsAsync {
 type AsyncTask = async_task::Runnable;
 
 #[derive(Clone, Debug)]
-struct FinishedTimestamp(Arc<Mutex<UnixTimestamp>>);
+struct FinishedInner {
+    timestamp: Option<UnixTimestamp>,
+    panicked: bool,
+}
 
-impl FinishedTimestamp {
+#[derive(Clone, Debug)]
+struct Finished(Arc<Mutex<FinishedInner>>);
+
+impl Finished {
     fn finished(&self) -> Option<UnixTimestamp> {
         match self.0.lock() {
-            Ok(v) if *v == 0 => None,
-            Ok(v) => Some(*v),
+            Ok(v) => v.timestamp,
             Err(poison) => {
                 let mut guard = poison.into_inner();
-                if *guard == 0 {
-                    *guard = UnixTimestamp::default();
+                if guard.timestamp.is_none() {
+                    guard.timestamp = Some(UnixTimestamp::default());
                 }
-                Some(*guard)
+                guard.timestamp
             }
         }
     }
 
-    fn set_finished(&self, new_value: Option<UnixTimestamp>) {
-        let new_value = new_value.unwrap_or_default();
+    fn set_finished(&self, new_value: UnixTimestamp, panicked: bool) {
         match self.0.lock() {
-            Ok(mut f) => *f = new_value,
+            Ok(mut f) => {
+                f.timestamp = Some(new_value);
+                f.panicked = panicked;
+            }
             Err(poison) => {
                 let mut guard = poison.into_inner();
-                *guard = new_value;
+                guard.panicked = true;
+                guard.timestamp = Some(new_value);
             }
+        }
+    }
+
+    fn panicked(&self) -> bool {
+        match self.0.lock() {
+            Ok(f) => f.panicked,
+            Err(_) => true,
         }
     }
 }
@@ -167,7 +183,7 @@ pub struct JobMetadata {
     desc: Cow<'static, str>,
     timer: bool,
     started: UnixTimestamp,
-    finished: FinishedTimestamp,
+    finished: Finished,
     succeeded: bool,
 }
 
@@ -190,6 +206,10 @@ impl JobMetadata {
 
     pub fn finished(&self) -> Option<UnixTimestamp> {
         self.finished.finished()
+    }
+
+    pub fn panicked(&self) -> bool {
+        self.finished.panicked()
     }
 
     pub fn succeeded(&self) -> bool {
@@ -342,9 +362,10 @@ impl JobExecutor {
         let finished_sender = self.sender.clone();
         let job_id = JobId::new();
         let injector = self.global_queue.clone();
-        // We do not use `AtomicU64` because it's not portable, so ignore the lint.
-        #[allow(clippy::mutex_integer)]
-        let finished = FinishedTimestamp(Arc::new(Mutex::new(0)));
+        let finished = Finished(Arc::new(Mutex::new(FinishedInner {
+            timestamp: None,
+            panicked: false,
+        })));
         let cancel = Arc::new(AtomicBool::new(false));
 
         self.jobs.lock().unwrap().insert(
@@ -365,10 +386,15 @@ impl JobExecutor {
             let finished = finished.clone();
             async_task::spawn(
                 async move {
-                    let res = future.await;
-                    let _ = sender.send(res);
-                    if let Ok(mut guard) = finished.0.lock() {
-                        *guard = datetime::now();
+                    let future = std::panic::AssertUnwindSafe(future);
+                    match future.catch_unwind().await {
+                        Ok(res) => {
+                            finished.set_finished(datetime::now(), false);
+                            _ = sender.send(res);
+                        }
+                        Err(_) => {
+                            finished.set_finished(datetime::now(), true);
+                        }
                     }
                     finished_sender
                         .send(ThreadEvent::JobFinished(job_id))
@@ -515,12 +541,6 @@ impl JobExecutor {
         }
     }
 
-    pub fn set_job_finished(&self, id: JobId) {
-        self.jobs.lock().unwrap().entry(id).and_modify(|entry| {
-            entry.finished.set_finished(Some(datetime::now()));
-        });
-    }
-
     pub fn set_job_success(&self, id: JobId, value: bool) {
         self.jobs.lock().unwrap().entry(id).and_modify(|entry| {
             entry.succeeded = value;
@@ -536,7 +556,7 @@ pub struct JoinHandle<T> {
     pub task: Arc<Mutex<Option<async_task::Task<()>>>>,
     pub chan: JobChannel<T>,
     pub cancel: Arc<AtomicBool>,
-    finished: FinishedTimestamp,
+    finished: Finished,
     pub job_id: JobId,
 }
 
@@ -544,7 +564,7 @@ impl<T> JoinHandle<T> {
     pub fn cancel(&self) -> Option<StatusEvent> {
         let was_active = self.cancel.swap(true, Ordering::SeqCst);
         if was_active {
-            self.finished.set_finished(Some(datetime::now()));
+            self.finished.set_finished(datetime::now(), false);
             Some(StatusEvent::JobCanceled(self.job_id))
         } else {
             None
@@ -557,6 +577,31 @@ impl<T> JoinHandle<T> {
 
     pub fn is_canceled(&self) -> bool {
         self.cancel.load(Ordering::SeqCst)
+    }
+
+    pub fn try_recv(&mut self) -> Result<T, JobError> {
+        if self.finished.panicked() {
+            return Err(JobError::Panicked);
+        }
+        match self.chan.try_recv() {
+            Ok(None) | Err(_) => Err(JobError::Canceled),
+            Ok(Some(res)) => Ok(res),
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug)]
+pub enum JobError {
+    Canceled,
+    Panicked,
+}
+
+impl From<JobError> for Error {
+    fn from(val: JobError) -> Self {
+        Self::new(match val {
+            JobError::Canceled => "job canceled",
+            JobError::Panicked => "job panicked (see logs/stderr)",
+        })
     }
 }
 

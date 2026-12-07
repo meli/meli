@@ -489,15 +489,11 @@ impl Component for MailView {
                     MailViewState::LoadingBody { ref mut handle, .. }
                         if handle.job_id == *job_id =>
                     {
-                        match handle.chan.try_recv() {
-                            Err(_) => { /* Job was canceled */ }
-                            Ok(None) => { /* something happened, perhaps a worker
-                                  * thread panicked */
-                            }
-                            Ok(Some(Ok(bytes))) => {
+                        match handle.try_recv().map_err(Into::into) {
+                            Ok(Ok(bytes)) => {
                                 MailViewState::load_bytes(self, bytes, context);
                             }
-                            Ok(Some(Err(err))) => {
+                            Err(err) | Ok(Err(err)) => {
                                 self.state = MailViewState::Error { err };
                             }
                         }

@@ -164,71 +164,62 @@ impl Account {
                 }
             }};
             ($handle:ident, Err($err:pat) => $then_err: block, $binding:pat => $then:block) => {{
-                match $handle.chan.try_recv() {
-                    _err @ Ok(None) | _err @ Err(_) => {
-                        /* canceled */
-                        #[cfg(debug_assertions)]
-                        log::trace!(
-                            "handle.chan.try_recv() for job {} returned {:?}",
-                            job_id,
-                            _err
-                        );
-                        self.main_loop_handler
-                            .job_executor
-                            .set_job_success(job_id, false);
-                    }
-                    Ok(Some(Err($err))) => $then_err,
-                    Ok(Some(Ok($binding))) => $then,
+                match $handle.try_recv().map_err(Into::into) {
+                    Ok(Ok($binding)) => $then,
+                    Err($err) | Ok(Err($err)) => $then_err,
                 }
             }};
         }
 
         match job {
             MailboxJobRequest::Mailboxes { ref mut handle } => {
-                if let Ok(Some(mailboxes)) = handle.chan.try_recv() {
-                    if let Err(err) = mailboxes.and_then(|mailboxes| self.init(mailboxes)) {
-                        if !err.is_recoverable() {
+                try_handle! {
+                    handle,
+                    mailboxes => {
+                        if let Err(err) = self.init(mailboxes) {
+                            if !err.is_recoverable() {
+                                self.main_loop_handler.send(ThreadEvent::UIEvent(
+                                        UIEvent::Notification {
+                                            title: Some(self.name.to_string().into()),
+                                            source: Some(err.clone()),
+                                            body: err.to_string().into(),
+                                            kind: Some(NotificationType::Error(err.kind)),
+                                        },
+                                ));
+                                self.main_loop_handler.send(ThreadEvent::UIEvent(
+                                        UIEvent::AccountStatusChange(
+                                            self.hash,
+                                            Some(err.to_string().into()),
+                                        ),
+                                ));
+                                self.is_online.set_err(err);
+                                self.main_loop_handler
+                                    .job_executor
+                                    .set_job_success(job_id, false);
+                                return;
+                            }
+                            let mailboxes_job = self.backend.lock().unwrap().mailboxes();
+                            if let Ok(mailboxes_job) = mailboxes_job {
+                                let handle = self.main_loop_handler.job_executor.spawn(
+                                    "list-mailboxes".into(),
+                                    mailboxes_job,
+                                    self.is_async(),
+                                );
+                                self.insert_job(
+                                    handle.job_id,
+                                    JobRequest::Mailbox(MailboxJobRequest::Mailboxes { handle }),
+                                );
+                            };
+                        } else {
                             self.main_loop_handler.send(ThreadEvent::UIEvent(
-                                UIEvent::Notification {
-                                    title: Some(self.name.to_string().into()),
-                                    source: Some(err.clone()),
-                                    body: err.to_string().into(),
-                                    kind: Some(NotificationType::Error(err.kind)),
-                                },
+                                    UIEvent::AccountStatusChange(
+                                        self.hash,
+                                        Some("Loaded mailboxes.".into()),
+                                    ),
                             ));
-                            self.main_loop_handler.send(ThreadEvent::UIEvent(
-                                UIEvent::AccountStatusChange(
-                                    self.hash,
-                                    Some(err.to_string().into()),
-                                ),
-                            ));
-                            self.is_online.set_err(err);
-                            self.main_loop_handler
-                                .job_executor
-                                .set_job_success(job_id, false);
-                            return;
                         }
-                        let mailboxes_job = self.backend.lock().unwrap().mailboxes();
-                        if let Ok(mailboxes_job) = mailboxes_job {
-                            let handle = self.main_loop_handler.job_executor.spawn(
-                                "list-mailboxes".into(),
-                                mailboxes_job,
-                                self.is_async(),
-                            );
-                            self.insert_job(
-                                handle.job_id,
-                                JobRequest::Mailbox(MailboxJobRequest::Mailboxes { handle }),
-                            );
-                        };
-                    } else {
-                        self.main_loop_handler.send(ThreadEvent::UIEvent(
-                            UIEvent::AccountStatusChange(
-                                self.hash,
-                                Some("Loaded mailboxes.".into()),
-                            ),
-                        ));
                     }
-                }
+                };
             }
             MailboxJobRequest::CreateMailbox { ref mut handle, .. } => {
                 try_handle! { handle, (mailbox_hash, mut mailboxes) => {

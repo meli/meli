@@ -87,7 +87,7 @@ mod system {
             ))]
             if let UIEvent::Notification {
                 ref title,
-                source: _,
+                ref source,
                 ref body,
                 ref kind,
             } = event
@@ -96,11 +96,18 @@ mod system {
                     return false;
                 }
 
+                let body: Cow<str> = if let Some(source) = source {
+                    Cow::Owned(format!("{body} ({source})"))
+                } else {
+                    Cow::Borrowed(body)
+                };
+                let body = escape_str(&body);
+
                 let mut notification = notify_rust::Notification::new();
                 notification
                     .appname("meli")
                     .summary(title.as_ref().map(<_>::as_ref).unwrap_or("meli"))
-                    .body(&escape_str(body));
+                    .body(&body);
                 match *kind {
                     Some(NotificationType::NewMail) => {
                         #[cfg(all(unix, not(target_os = "macos")))]
@@ -313,14 +320,19 @@ impl Component for NotificationRouter {
 
         if let UIEvent::Notification {
             ref title,
-            source: _,
+            ref source,
             ref body,
             ref kind,
         } = event
         {
             if context.settings.notifications.enable.system_enabled() {
+                let body: Cow<str> = if let Some(source) = source {
+                    Cow::Owned(format!("{body} ({source})"))
+                } else {
+                    Cow::Borrowed(body)
+                };
                 if let Err(err) =
-                    self.show_notification(context, title.as_deref(), body, kind.as_ref())
+                    self.show_notification(context, title.as_deref(), body.as_ref(), kind.as_ref())
                 {
                     log::error!("{err}");
                 }
@@ -609,6 +621,28 @@ impl Component for DisplayMessageBox {
 
     fn process_event(&mut self, event: &mut UIEvent, context: &mut Context) -> bool {
         match event {
+            UIEvent::Notification {
+                ref title,
+                ref source,
+                ref body,
+                kind: _,
+            } => {
+                if context.settings.notifications.enable.ui_enabled() {
+                    let body: Cow<str> = if let Some(source) = source {
+                        Cow::Owned(format!("{body} ({source})"))
+                    } else {
+                        Cow::Borrowed(body)
+                    };
+                    let msg = format!(
+                        "{title}{sep}{body}",
+                        sep = if title.is_some() { "\n" } else { "" },
+                        title = title.as_deref().unwrap_or_default(),
+                    );
+                    if self.try_push(msg, datetime::now()) {
+                        self.arm(context);
+                    }
+                }
+            }
             UIEvent::Input(ref key)
                 if *key == context.settings.shortcuts.general.info_message_previous =>
             {

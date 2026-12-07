@@ -363,7 +363,7 @@ pub enum AttachmentDisplay {
     SignedFailed {
         inner: Box<Attachment>,
         display: Vec<Self>,
-        error: Error,
+        err: Error,
     },
     SignedUnverified {
         inner: Box<Attachment>,
@@ -380,7 +380,7 @@ pub enum AttachmentDisplay {
     },
     EncryptedFailed {
         inner: Box<Attachment>,
-        error: Error,
+        err: Error,
     },
     EncryptedSuccess {
         inner: Box<Attachment>,
@@ -422,7 +422,7 @@ impl AttachmentDisplay {
             | Self::SignedFailed {
                 inner,
                 display: _,
-                error: _,
+                err: _,
             }
             | Self::SignedVerified {
                 inner,
@@ -431,7 +431,7 @@ impl AttachmentDisplay {
             }
             | Self::SignedUnverified { inner, display: _ }
             | Self::EncryptedPending { inner, handle: _ }
-            | Self::EncryptedFailed { inner, error: _ }
+            | Self::EncryptedFailed { inner, err: _ }
             | Self::EncryptedSuccess {
                 inner,
                 plaintext: _,
@@ -465,7 +465,7 @@ impl AttachmentDisplay {
             | Self::SignedFailed {
                 inner: _,
                 display,
-                error: _,
+                err: _,
             }
             | Self::SignedVerified {
                 inner: _,

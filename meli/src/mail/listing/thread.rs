@@ -1817,11 +1817,9 @@ impl Component for ThreadListing {
                     .unwrap_or(false) =>
             {
                 let (filter_term, mut handle) = self.search_job.take().unwrap();
-                match handle.chan.try_recv() {
-                    Err(_) => { /* search was canceled */ }
-                    Ok(None) => { /* something happened, perhaps a worker thread panicked */ }
-                    Ok(Some(Ok(results))) => self.filter(filter_term, results, context),
-                    Ok(Some(Err(err))) => {
+                match handle.try_recv().map_err(Into::into) {
+                    Ok(Ok(results)) => self.filter(filter_term, results, context),
+                    Err(err) | Ok(Err(err)) => {
                         context.replies.push_back(UIEvent::Notification {
                             title: Some("Could not perform search".into()),
                             body: err.to_string().into(),
@@ -1840,10 +1838,16 @@ impl Component for ThreadListing {
                     .unwrap_or(false) =>
             {
                 let (search_term, mut handle) = self.select_job.take().unwrap();
-                match handle.chan.try_recv() {
-                    Err(_) => { /* search was canceled */ }
-                    Ok(None) => { /* something happened, perhaps a worker thread panicked */ }
-                    Ok(Some(results)) => self.select(&search_term, results, context),
+                match handle.try_recv().map_err(Into::<melib::error::Error>::into) {
+                    Ok(results) => self.select(&search_term, results, context),
+                    Err(err) => {
+                        context.replies.push_back(UIEvent::Notification {
+                            title: Some("Could not perform search selection".into()),
+                            body: err.to_string().into(),
+                            kind: Some(NotificationType::Error(err.kind)),
+                            source: Some(err),
+                        });
+                    }
                 }
                 self.set_dirty(true);
             }

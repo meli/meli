@@ -205,10 +205,8 @@ impl Component for KeySelection {
                     } else {
                         &mut (*other_handle_ref_opt.unwrap())
                     };
-                    match handle.chan.try_recv() {
-                        Err(_) => { /* Job was canceled */ }
-                        Ok(None) => { /* something happened, perhaps a worker thread panicked */ }
-                        Ok(Some(Ok(keys))) => {
+                    match handle.try_recv().map_err(Into::into) {
+                        Ok(Ok(keys)) => {
                             if keys.is_empty() {
                                 let id = progress_spinner.id();
                                 if allow_remote_lookup.is_true() {
@@ -313,7 +311,7 @@ impl Component for KeySelection {
                                 *main_handle = other_handles.remove(0);
                             }
                         }
-                        Ok(Some(Err(err))) => {
+                        Err(err) | Ok(Err(err)) => {
                             context.replies.push_back(UIEvent::Notification {
                                 title: Some("Could not load keys".into()),
                                 source: None,

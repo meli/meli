@@ -416,15 +416,29 @@ impl Account {
         }
     }
 
-    pub fn process_contact_event(&mut self, job_id: JobId, job: ContactJobRequest) -> bool {
-        macro_rules! is_canceled {
-            ($handle:expr) => {{
-                if $handle.is_canceled() {
+    pub fn process_contact_event(&mut self, job_id: JobId, job: ContactJobRequest) {
+        macro_rules! try_handle {
+            ($handle:ident, $binding:pat => $then:block) => {{
+                try_handle! { $handle, Err(err) => {
                     self.main_loop_handler
                         .job_executor
                         .set_job_success(job_id, false);
-                    /* canceled */
-                    return true;
+                    self.main_loop_handler
+                        .send(ThreadEvent::UIEvent(UIEvent::Notification {
+                            title: None,
+                            body: format!("{}: {job} failed", self.name).into(),
+                            kind: Some(NotificationType::Error(err.kind)),
+                            source: Some(err),
+                        }));
+                    return;
+                },
+                $binding => $then
+                }
+            }};
+            ($handle:ident, Err($err:pat) => $then_err: block, $binding:pat => $then:block) => {{
+                match $handle.try_recv().map_err(Into::into) {
+                    Ok(Ok($binding)) => $then,
+                    Err($err) | Ok(Err($err)) => $then_err,
                 }
             }};
         }
@@ -433,48 +447,42 @@ impl Account {
                 backend_id,
                 mut handle,
             } => {
-                is_canceled! { handle };
-                match handle.chan.try_recv() {
-                    Err(_) => { /* canceled */ }
-                    Ok(None) => {}
-                    Ok(Some(Err(err))) => {
-                        self.main_loop_handler
-                            .job_executor
-                            .set_job_success(job_id, false);
-                        if !matches!(err.kind, ErrorKind::NotSupported | ErrorKind::NotFound) {
-                            self.main_loop_handler.send(ThreadEvent::UIEvent(
+                try_handle! { handle, Err(err) =>  {
+                    self.main_loop_handler
+                        .job_executor
+                        .set_job_success(job_id, false);
+                    if !matches!(err.kind, ErrorKind::NotSupported | ErrorKind::NotFound) {
+                        self.main_loop_handler.send(ThreadEvent::UIEvent(
                                 UIEvent::Notification {
                                     title: Some(
-                                        format!(
-                                            "{account}: {name} {format} contact initialization \
+                                               format!(
+                                                   "{account}: {name} {format} contact initialization \
                                              failed",
-                                            account = self.name,
-                                            name = backend_id.name,
-                                            format = backend_id.format,
-                                        )
-                                        .into(),
-                                    ),
-                                    source: None,
-                                    body: err.to_string().into(),
-                                    kind: Some(NotificationType::Error(err.kind)),
+                                             account = self.name,
+                                             name = backend_id.name,
+                                             format = backend_id.format,
+                                               )
+                                               .into(),
+                                           ),
+                                           source: None,
+                                           body: err.to_string().into(),
+                                           kind: Some(NotificationType::Error(err.kind)),
                                 },
-                            ));
-                        }
+                        ));
                     }
-                    Ok(Some(Ok(backend))) => {
-                        self.add_contact_backend(backend_id, backend);
-                    }
+                },
+                backend => {
+                    self.add_contact_backend(backend_id, backend);
                 }
+                };
             }
             ContactJobRequest::AddressBooks {
                 backend_id,
                 mut handle,
             } => {
-                is_canceled! { handle };
-                match handle.chan.try_recv() {
-                    Err(_) => { /* canceled */ }
-                    Ok(None) => {}
-                    Ok(Some(Err(err))) => {
+                try_handle! {
+                    handle,
+                    Err(err) => {
                         self.main_loop_handler
                             .job_executor
                             .set_job_success(job_id, false);
@@ -493,24 +501,22 @@ impl Account {
                                 body: err.to_string().into(),
                                 kind: Some(NotificationType::Error(err.kind)),
                             }));
-                    }
-                    Ok(Some(Ok(address_books))) => {
+                    },
+                    address_books => {
                         for book in address_books {
                             self.fetch_contact_backend_address_book(backend_id.clone(), book);
                         }
                     }
-                }
+                };
             }
             ContactJobRequest::Cards {
                 backend_id,
                 book,
                 mut handle,
             } => {
-                is_canceled! { handle };
-                match handle.chan.try_recv() {
-                    Err(_) => { /* canceled */ }
-                    Ok(None) => {}
-                    Ok(Some(Err(err))) => {
+                try_handle! {
+                    handle,
+                    Err(err) => {
                         self.main_loop_handler
                             .job_executor
                             .set_job_success(job_id, false);
@@ -530,8 +536,8 @@ impl Account {
                                 body: err.to_string().into(),
                                 kind: Some(NotificationType::Error(err.kind)),
                             }));
-                    }
-                    Ok(Some(Ok(b))) => {
+                    },
+                    b => {
                         self.main_loop_handler.send(ThreadEvent::UIEvent(
                             UIEvent::ContactBackendStatusChange(
                                 self.hash,
@@ -542,7 +548,7 @@ impl Account {
                         ));
                         self.contacts.add_book(backend_id, b);
                     }
-                }
+                };
             }
             ContactJobRequest::Edit {
                 backend_id,
@@ -551,11 +557,9 @@ impl Account {
                 create: true,
                 card_id: _,
             } => {
-                is_canceled! { handle };
-                match handle.chan.try_recv() {
-                    Err(_) => { /* canceled */ }
-                    Ok(None) => {}
-                    Ok(Some(Err(err))) => {
+                try_handle! {
+                    handle,
+                    Err(err) => {
                         self.main_loop_handler
                             .job_executor
                             .set_job_success(job_id, false);
@@ -574,8 +578,8 @@ impl Account {
                                 body: err.to_string().into(),
                                 kind: Some(NotificationType::Error(err.kind)),
                             }));
-                    }
-                    Ok(Some(Ok(new_card))) => {
+                    },
+                    new_card => {
                         self.main_loop_handler.send(ThreadEvent::UIEvent(
                             UIEvent::ContactBackendStatusChange(
                                 self.hash,
@@ -586,7 +590,7 @@ impl Account {
                         ));
                         self.contacts.books[&(backend_id, book)].add_card(new_card);
                     }
-                }
+                };
             }
             ContactJobRequest::Edit {
                 backend_id,
@@ -595,11 +599,9 @@ impl Account {
                 create: false,
                 card_id,
             } => {
-                is_canceled! { handle };
-                match handle.chan.try_recv() {
-                    Err(_) => { /* canceled */ }
-                    Ok(None) => {}
-                    Ok(Some(Err(err))) => {
+                try_handle! {
+                    handle,
+                    Err(err) => {
                         self.main_loop_handler
                             .job_executor
                             .set_job_success(job_id, false);
@@ -618,8 +620,8 @@ impl Account {
                                 body: err.to_string().into(),
                                 kind: Some(NotificationType::Error(err.kind)),
                             }));
-                    }
-                    Ok(Some(Ok(new_card))) => {
+                    },
+                    new_card => {
                         if self.contacts.books[&(Arc::clone(&backend_id), book.clone())]
                             .card_exists(card_id)
                         {
@@ -644,11 +646,9 @@ impl Account {
                 mut handle,
                 card_id,
             } => {
-                is_canceled! { handle };
-                match handle.chan.try_recv() {
-                    Err(_) => { /* canceled */ }
-                    Ok(None) => {}
-                    Ok(Some(Err(err))) => {
+                try_handle! {
+                    handle,
+                    Err(err) => {
                         self.main_loop_handler
                             .job_executor
                             .set_job_success(job_id, false);
@@ -667,8 +667,8 @@ impl Account {
                                 body: err.to_string().into(),
                                 kind: Some(NotificationType::Error(err.kind)),
                             }));
-                    }
-                    Ok(Some(Ok(()))) => {
+                    },
+                    () => {
                         if self.contacts.books[&(Arc::clone(&backend_id), book.clone())]
                             .card_exists(card_id)
                         {
@@ -688,7 +688,6 @@ impl Account {
                 }
             }
         }
-        true
     }
 
     pub fn add_card(

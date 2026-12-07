@@ -988,10 +988,8 @@ impl Component for Pager {
                     .unwrap_or(false) =>
             {
                 let (cmd, mut handle) = self.filter_job.take().unwrap();
-                match handle.chan.try_recv() {
-                    Err(_) => { /* filter was canceled */ }
-                    Ok(None) => { /* something happened, perhaps a worker thread panicked */ }
-                    Ok(Some(Ok(buf))) => {
+                match handle.try_recv().map_err(Into::into) {
+                    Ok(Ok(buf)) => {
                         let (width, height) = buf.terminal_size();
                         self.width = width;
                         self.height = height;
@@ -999,7 +997,7 @@ impl Component for Pager {
                         self.initialised = false;
                         self.set_dirty(true);
                     }
-                    Ok(Some(Err(err))) => {
+                    Err(err) | Ok(Err(err)) => {
                         context.replies.push_back(UIEvent::Notification {
                             title: Some("Could not run filter".into()),
                             source: None,

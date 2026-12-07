@@ -485,6 +485,27 @@ impl State {
         sender: Sender<ThreadEvent>,
         receiver: Receiver<ThreadEvent>,
     ) -> Result<Self> {
+        let default_panic_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |panic_info| {
+            let msg = format!(
+                "panic occurred{location}{payload}",
+                location = if let Some(location) = panic_info.location() {
+                    format!(" in file '{}' at line {}", location.file(), location.line(),)
+                } else {
+                    String::new()
+                },
+                payload = if let Some(s) = panic_info.payload().downcast_ref::<&str>() {
+                    format!(": {s:?}")
+                } else if let Some(s) = panic_info.payload().downcast_ref::<String>() {
+                    format!(": {s:?}")
+                } else {
+                    String::new()
+                }
+            );
+            log::error!("{msg}");
+            default_panic_hook(panic_info);
+        }));
+
         // Create async channel to block the input-thread if we need to fork and stop it
         // from reading stdin, see get_events() for details
         let input_thread = unbounded();
@@ -1482,18 +1503,11 @@ impl State {
             {
                 return self.exec_command(Action::Terminal(None));
             }
-            UIEvent::Notification {
-                ref title,
-                source: _,
-                ref body,
-                kind: _,
-            } if self.context.settings.notifications.enable.ui_enabled() => {
-                self.show_display_message(format!(
-                    "{title}{}{body}",
-                    if title.is_some() { " " } else { "" },
-                    title = title.as_deref().unwrap_or_default(),
-                    body = body,
-                ));
+            ref mut ev @ UIEvent::Notification { .. } => {
+                self.message_box.process_event(ev, &mut self.context);
+                if self.message_box.is_dirty() {
+                    self.redraw();
+                }
             }
             UIEvent::FinishedUIDialog(ref id, ref mut results) if self.overlay.contains_key(id) => {
                 if let Some(ref mut action @ Some(_)) = results.downcast_mut::<Option<Action>>() {

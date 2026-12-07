@@ -1805,13 +1805,8 @@ impl Component for Composer {
                 ViewMode::WaitingForSendResult(_, ref mut handle),
                 UIEvent::StatusEvent(StatusEvent::JobFinished(ref job_id)),
             ) if handle.job_id == *job_id => {
-                match handle
-                    .chan
-                    .try_recv()
-                    .map_err(|_: futures::channel::oneshot::Canceled| {
-                        Error::new("Job was canceled")
-                    }) {
-                    Err(err) | Ok(Some(Err(err))) => {
+                match handle.try_recv().map_err(Into::into) {
+                    Err(err) | Ok(Err(err)) => {
                         self.mode = ViewMode::Edit;
                         context.replies.push_back(UIEvent::Notification {
                             title: None,
@@ -1821,7 +1816,7 @@ impl Component for Composer {
                         });
                         self.set_dirty(true);
                     }
-                    Ok(None) | Ok(Some(Ok(()))) => {
+                    Ok(Ok(())) => {
                         context
                             .replies
                             .push_back(UIEvent::Action(Action::Tab(TabAction::Kill(self.id))));

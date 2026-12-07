@@ -1376,6 +1376,31 @@ impl Account {
         }
 
         if let Some(mut job) = self.active_jobs.remove(&job_id) {
+            macro_rules! try_handle {
+                ($handle:ident, $binding:pat => $then:block) => {{
+                    try_handle! { $handle, Err(err) => {
+                        self.main_loop_handler
+                            .job_executor
+                            .set_job_success(job_id, false);
+                        self.main_loop_handler
+                            .send(ThreadEvent::UIEvent(UIEvent::Notification {
+                                title: None,
+                                body: format!("{}: {job} failed", self.name).into(),
+                                kind: Some(NotificationType::Error(err.kind)),
+                                source: Some(err),
+                            }));
+                        return true;
+                    },
+                    $binding => $then
+                    }
+                }};
+                ($handle:ident, Err($err:pat) => $then_err: block, $binding:pat => $then:block) => {{
+                    match $handle.try_recv().map_err(Into::into) {
+                        Ok(Ok($binding)) => $then,
+                        Err($err) | Ok(Err($err)) => $then_err,
+                    }
+                }};
+            }
             match job {
                 JobRequest::Mailbox(inner) => {
                     self.process_mailbox_event(job_id, inner);
@@ -1386,20 +1411,22 @@ impl Account {
                     ref mut handle,
                     ..
                 } => {
-                    is_canceled! { handle };
-                    log::trace!("got payload in status for {}", mailbox_hash);
-                    match handle.chan.try_recv() {
-                        Err(_) => {
+                    match handle.try_recv().map_err(|err| -> Error { err.into() }) {
+                        Err(err) => {
                             self.main_loop_handler
                                 .job_executor
                                 .set_job_success(job_id, false);
-                            /* canceled */
+                            self.main_loop_handler.send(ThreadEvent::UIEvent(
+                                UIEvent::Notification {
+                                    title: None,
+                                    body: format!("{}: {job} failed", self.name).into(),
+                                    kind: Some(NotificationType::Error(err.kind)),
+                                    source: Some(err),
+                                },
+                            ));
                             return true;
                         }
-                        Ok(None) => {
-                            return true;
-                        }
-                        Ok(Some((None, _))) => {
+                        Ok((None, _)) => {
                             log::trace!("finished in status for {}", mailbox_hash);
                             self.mailbox_entries
                                 .entry(mailbox_hash)
@@ -1427,7 +1454,7 @@ impl Account {
                             }
                             return true;
                         }
-                        Ok(Some((Some(Err(err)), _))) => {
+                        Ok((Some(Err(err)), _)) => {
                             self.main_loop_handler
                                 .job_executor
                                 .set_job_success(job_id, false);
@@ -1444,14 +1471,18 @@ impl Account {
                             self.mailbox_entries
                                 .entry(mailbox_hash)
                                 .and_modify(|entry| {
-                                    entry.status = MailboxStatus::Failed(err);
+                                    entry.status = if err.is_recoverable() {
+                                        MailboxStatus::None
+                                    } else {
+                                        MailboxStatus::Failed(err)
+                                    };
                                 });
                             self.main_loop_handler.send(ThreadEvent::UIEvent(
                                 UIEvent::MailboxUpdate((self.hash, mailbox_hash)),
                             ));
                             return true;
                         }
-                        Ok(Some((Some(Ok(payload)), rest))) => {
+                        Ok((Some(Ok(payload)), rest)) => {
                             if !self.mailbox_entries.contains_key(&mailbox_hash) {
                                 // Mailbox was deleted
                                 return true;
@@ -1507,25 +1538,26 @@ impl Account {
                     }
                 }
                 JobRequest::IsOnline { ref mut handle, .. } => {
-                    is_canceled! { handle };
-                    if let Ok(Some(is_online)) = handle.chan.try_recv() {
-                        self.main_loop_handler.send(ThreadEvent::UIEvent(
-                            UIEvent::AccountStatusChange(self.hash, None),
-                        ));
-                        match is_online {
-                            Ok(()) => {
-                                if matches!(self.is_online, IsOnline::Err { .. })
-                                    || matches!(self.is_online, IsOnline::Uninit)
-                                {
-                                    self.watch(None);
-                                    self.init_account_contacts();
-                                }
-                                self.is_online = IsOnline::True;
-                                return true;
+                    self.main_loop_handler.send(ThreadEvent::UIEvent(
+                        UIEvent::AccountStatusChange(self.hash, None),
+                    ));
+                    match handle
+                        .try_recv()
+                        .map_err(Into::into)
+                        .and_then(|inner| inner)
+                    {
+                        Ok(()) => {
+                            if matches!(self.is_online, IsOnline::Err { .. })
+                                || matches!(self.is_online, IsOnline::Uninit)
+                            {
+                                self.watch(None);
+                                self.init_account_contacts();
                             }
-                            Err(value) => {
-                                self.is_online.set_err(value);
-                            }
+                            self.is_online = IsOnline::True;
+                            return true;
+                        }
+                        Err(value) => {
+                            self.is_online.set_err(value);
                         }
                     }
                     if matches!(self.is_online, IsOnline::Err { ref value, ..} if !value.is_recoverable())
@@ -1543,29 +1575,35 @@ impl Account {
                     };
                 }
                 JobRequest::Refresh { ref mut handle, .. } => {
-                    if matches!(self.is_online, IsOnline::Err { ref value, ..} if !value.is_recoverable())
+                    if let IsOnline::Err {
+                        ref value,
+                        ref mut retries,
+                    } = self.is_online
                     {
-                        return true;
-                    }
-                    is_canceled! { handle };
-                    match handle.chan.try_recv() {
-                        Err(_) => { /* canceled */ }
-                        Ok(None) => {}
-                        Ok(Some(Ok(()))) => {
-                            if matches!(self.is_online, IsOnline::Err { .. }) {
-                                self.watch(None);
+                        if !value.is_recoverable() {
+                            *retries += 1;
+                            if *retries < 2 {
+                                return true;
                             }
-                            self.is_online = IsOnline::True;
-                            self.main_loop_handler.send(ThreadEvent::UIEvent(
-                                UIEvent::AccountStatusChange(self.hash, None),
-                            ));
                         }
-                        Ok(Some(Err(err))) => {
+                    }
+                    try_handle! {
+                        handle,
+                        Err(err) => {
                             self.main_loop_handler
                                 .job_executor
                                 .set_job_success(job_id, false);
                             self.is_online.set_err(err);
                             _ = self.is_online(true);
+                            self.main_loop_handler.send(ThreadEvent::UIEvent(
+                                UIEvent::AccountStatusChange(self.hash, None),
+                            ));
+                        },
+                        () => {
+                            if matches!(self.is_online, IsOnline::Err { .. }) {
+                                self.watch(None);
+                            }
+                            self.is_online = IsOnline::True;
                             self.main_loop_handler.send(ThreadEvent::UIEvent(
                                 UIEvent::AccountStatusChange(self.hash, None),
                             ));
@@ -1578,9 +1616,9 @@ impl Account {
                     ref mailbox_hash,
                     ref flags,
                 } => {
-                    is_canceled! { handle };
-                    match handle.chan.try_recv() {
-                        Ok(Some(Err(err))) => {
+                    try_handle! {
+                        handle,
+                        Err(err) => {
                             self.main_loop_handler
                                 .job_executor
                                 .set_job_success(job_id, false);
@@ -1594,8 +1632,8 @@ impl Account {
                                     kind: Some(NotificationType::Error(err.kind)),
                                 },
                             ));
-                        }
-                        Ok(Some(Ok(()))) => {
+                        },
+                        () => {
                             for env_hash in env_hashes.iter() {
                                 if !self.collection.contains_key(&env_hash) {
                                     continue;
@@ -1639,7 +1677,6 @@ impl Account {
                                     .send(ThreadEvent::UIEvent(UIEvent::EnvelopeUpdate(env_hash)));
                             }
                         }
-                        Err(_) | Ok(None) => {}
                     }
                 }
                 JobRequest::SaveMessage {
@@ -1647,64 +1684,71 @@ impl Account {
                     ref bytes,
                     ..
                 } => {
-                    is_canceled! { handle };
-                    if let Ok(Some(Err(err))) = handle.chan.try_recv() {
-                        self.main_loop_handler
-                            .job_executor
-                            .set_job_success(job_id, false);
-                        log::error!("Could not save message: {err}");
-                        match crate::types::File::create_temp_file(
-                            bytes,
-                            None,
-                            None,
-                            Some("eml"),
-                            false,
-                        ) {
-                            Ok(file) => {
-                                log::debug!("message saved in {}", file.path().display());
-                                log::info!(
-                                    "Message was stored in {} so that you can restore it manually.",
-                                    file.path().display()
-                                );
-                                self.main_loop_handler.send(ThreadEvent::UIEvent(
-                                    UIEvent::Notification {
-                                        title: Some(
-                                            format!("{}: could not save message", self.name).into(),
-                                        ),
-                                        source: None,
-                                        body: format!(
-                                            "Message was stored in {} so that you can restore it \
+                    try_handle! {
+                        handle,
+                        Err(err) => {
+                            self.main_loop_handler
+                                .job_executor
+                                .set_job_success(job_id, false);
+                            log::error!("Could not save message: {err}");
+                            match crate::types::File::create_temp_file(
+                                bytes,
+                                None,
+                                None,
+                                Some("eml"),
+                                false,
+                            ) {
+                                Ok(file) => {
+                                    log::debug!("message saved in {}", file.path().display());
+                                    log::info!(
+                                        "Message was stored in {} so that you can restore it manually.",
+                                        file.path().display()
+                                    );
+                                    self.main_loop_handler.send(ThreadEvent::UIEvent(
+                                            UIEvent::Notification {
+                                                title: Some(
+                                                           format!("{}: could not save message", self.name).into(),
+                                                       ),
+                                                       source: None,
+                                                       body: format!(
+                                                           "Message was stored in {} so that you can restore it \
                                              manually.",
-                                            file.path().display()
-                                        )
-                                        .into(),
-                                        kind: Some(NotificationType::Info),
-                                    },
-                                ));
+                                             file.path().display()
+                                                       )
+                                                           .into(),
+                                                           kind: Some(NotificationType::Info),
+                                            },
+                                    ));
+                                }
+                                Err(err) => log::error!("Could not save message: {err}"),
                             }
-                            Err(err) => log::error!("Could not save message: {err}"),
-                        }
+                        },
+                        () => {}
                     }
                 }
                 JobRequest::SendMessage => {}
                 JobRequest::SendMessageBackground { ref mut handle, .. } => {
-                    is_canceled! { handle };
-                    if let Ok(Some(Err(err))) = handle.chan.try_recv() {
-                        self.main_loop_handler
-                            .job_executor
-                            .set_job_success(job_id, false);
-                        self.main_loop_handler
-                            .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                                title: Some("Could not send message".into()),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
-                            }));
+                    try_handle! {
+                        handle,
+                        Err(err) => {
+                            self.main_loop_handler
+                                .job_executor
+                                .set_job_success(job_id, false);
+                            self.main_loop_handler
+                                .send(ThreadEvent::UIEvent(UIEvent::Notification {
+                                    title: Some("Could not send message".into()),
+                                    source: None,
+                                    body: err.to_string().into(),
+                                    kind: Some(NotificationType::Error(err.kind)),
+                                }));
+                        },
+                        () => {}
                     }
                 }
                 JobRequest::DeleteMessages { ref mut handle, .. } => {
-                    is_canceled! { handle };
-                    if let Ok(Some(Err(err))) = handle.chan.try_recv() {
+                    try_handle! {
+                        handle,
+                        Err(err) => {
                         self.main_loop_handler
                             .job_executor
                             .set_job_success(job_id, false);
@@ -1717,6 +1761,8 @@ impl Account {
                                 body: err.to_string().into(),
                                 kind: Some(NotificationType::Error(err.kind)),
                             }));
+                        },
+                        () => {}
                     }
                 }
                 JobRequest::Watch { ref mut handle } => {
@@ -1826,7 +1872,7 @@ impl Account {
                     }
                 }
                 JobRequest::Contacts(job) => {
-                    return self.process_contact_event(job_id, job);
+                    self.process_contact_event(job_id, job);
                 }
             }
             true

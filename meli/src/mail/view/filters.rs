@@ -346,7 +346,7 @@ impl ViewFilter {
                 view_settings: view_settings.clone(),
             };
             retval.event_handler = Some(Self::html_process_event);
-            retval.process_job_result(Ok(Some(job_result)), view_settings, context);
+            retval.process_job_result(Ok(job_result), view_settings, context);
             return Ok(retval);
         }
         Ok(Self {
@@ -600,7 +600,7 @@ impl ViewFilter {
                             view_settings: view_settings.clone(),
                         };
                         retval.event_handler = None;
-                        retval.process_job_result(Ok(Some(job_result)), view_settings, context);
+                        retval.process_job_result(Ok(job_result), view_settings, context);
                         return Ok(retval);
                     }
                     return Ok(Self {
@@ -665,7 +665,7 @@ impl ViewFilter {
                             view_settings: view_settings.clone(),
                         };
                         retval.event_handler = None;
-                        retval.process_job_result(Ok(Some(job_result)), view_settings, context);
+                        retval.process_job_result(Ok(job_result), view_settings, context);
                         return Ok(retval);
                     }
                     return Ok(Self {
@@ -734,7 +734,7 @@ impl ViewFilter {
                         view_settings: view_settings.clone(),
                     };
                     retval.event_handler = None;
-                    retval.process_job_result(Ok(Some(job_result)), view_settings, context);
+                    retval.process_job_result(Ok(job_result), view_settings, context);
                     return Ok(retval);
                 }
                 return Ok(Self {
@@ -975,7 +975,7 @@ impl ViewFilter {
                     view_settings,
                 } = std::mem::replace(&mut self.body_text, ViewFilterContent::empty())
                 {
-                    let job_result = job_handle.chan.try_recv();
+                    let job_result = job_handle.try_recv().map_err(Into::into);
                     self.process_job_result(job_result, &view_settings, context);
                 }
                 return true;
@@ -991,32 +991,16 @@ impl ViewFilter {
 
     fn process_job_result(
         &mut self,
-        result: std::result::Result<Option<FilterResult>, ::futures::channel::oneshot::Canceled>,
+        result: std::result::Result<FilterResult, Error>,
         view_settings: &ViewSettings,
         context: &Context,
     ) {
         match result {
             Err(err) => {
                 self.event_handler = None;
-                /* Job was cancelled */
+                /* Job was canceled or worker panicked */
                 self.body_text = ViewFilterContent::Error {
-                    inner: Error::new("Job was cancelled.").set_source(Some(Box::new(err))),
-                };
-                self.notice = Some(
-                    format!(
-                        "{} cancelled",
-                        self.filter_invocation.as_deref().unwrap_or("task")
-                    )
-                    .into(),
-                );
-            }
-            Ok(None) => {
-                self.event_handler = None;
-                // something happened, perhaps a worker thread panicked
-                self.body_text = ViewFilterContent::Error {
-                    inner: Error::new(
-                        "Unknown error. Maybe some process panicked in the background?",
-                    ),
+                    inner: Error::new("Job failed.").set_source(Some(Box::new(err))),
                 };
                 self.notice = Some(
                     format!(
@@ -1026,7 +1010,19 @@ impl ViewFilter {
                     .into(),
                 );
             }
-            Ok(Some(Ok(output))) => {
+            Ok(Err((error, bytes))) => {
+                self.event_handler = None;
+                self.body_text = ViewFilterContent::Error { inner: error };
+                self.unfiltered = bytes;
+                self.notice = Some(
+                    format!(
+                        "{} failed",
+                        self.filter_invocation.as_deref().unwrap_or("task")
+                    )
+                    .into(),
+                );
+            }
+            Ok(Ok(output)) => {
                 let FilterOutput {
                     attachment,
                     raw,
@@ -1059,18 +1055,6 @@ impl ViewFilter {
                         );
                     }
                 }
-            }
-            Ok(Some(Err((error, bytes)))) => {
-                self.event_handler = None;
-                self.body_text = ViewFilterContent::Error { inner: error };
-                self.unfiltered = bytes;
-                self.notice = Some(
-                    format!(
-                        "{} failed",
-                        self.filter_invocation.as_deref().unwrap_or("task")
-                    )
-                    .into(),
-                );
             }
         }
     }

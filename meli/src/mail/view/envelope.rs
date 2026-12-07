@@ -400,7 +400,7 @@ impl EnvelopeView {
                             } else {
                                 acc.push(AttachmentDisplay::EncryptedFailed {
                                     inner: Box::new(a.clone()),
-                                    error: Error::new("Undecrypted."),
+                                    err: Error::new("Undecrypted"),
                                 });
                             }
                         }
@@ -1115,22 +1115,20 @@ impl Component for EnvelopeView {
                                 job_id: our_job_id,
                             } if *our_job_id == *job_id => {
                                 caught = true;
-                                match handle.chan.try_recv() {
-                                    Err(_) => {
-                                        /* Job was canceled */
+                                match handle.try_recv().map_err(Into::into) {
+                                    Err(err) | Ok(Err(err)) => {
                                         succeeded = false;
-                                        log::warn!("Could not verify signature: Job was canceled",);
+                                        log::error!("Could not verify signature: {err}");
+                                        *d = AttachmentDisplay::SignedFailed {
+                                            inner: std::mem::replace(
+                                                inner,
+                                                Box::new(AttachmentBuilder::new(&[]).build()),
+                                            ),
+                                            display: std::mem::take(display),
+                                            err,
+                                        };
                                     }
-                                    Ok(None) => {
-                                        /* something happened,
-                                         * perhaps a worker thread
-                                         * panicked */
-                                        succeeded = false;
-                                        log::warn!(
-                                            "Could not verify signature: check logs for any errors",
-                                        );
-                                    }
-                                    Ok(Some(Ok(comment))) => {
+                                    Ok(Ok(comment)) => {
                                         succeeded = true;
                                         *d = AttachmentDisplay::SignedVerified {
                                             inner: std::mem::replace(
@@ -1141,18 +1139,6 @@ impl Component for EnvelopeView {
                                             comment,
                                         };
                                     }
-                                    Ok(Some(Err(error))) => {
-                                        succeeded = false;
-                                        log::error!("Could not verify signature: {}", error);
-                                        *d = AttachmentDisplay::SignedFailed {
-                                            inner: std::mem::replace(
-                                                inner,
-                                                Box::new(AttachmentBuilder::new(&[]).build()),
-                                            ),
-                                            display: std::mem::take(display),
-                                            error,
-                                        };
-                                    }
                                 }
                             }
                             AttachmentDisplay::EncryptedPending {
@@ -1160,26 +1146,19 @@ impl Component for EnvelopeView {
                                 handle,
                             } if handle.job_id == *job_id => {
                                 caught = true;
-                                match handle.chan.try_recv() {
-                                    Err(_) => {
-                                        /* Job was canceled */
-
+                                match handle.try_recv().map_err(Into::into) {
+                                    Err(err) | Ok(Err(err)) => {
                                         succeeded = false;
-                                        log::warn!(
-                                            "Could not decrypt encrypted message: Job was canceled",
-                                        );
+                                        log::error!("Could not decrypt encrypted message: {err}",);
+                                        *d = AttachmentDisplay::EncryptedFailed {
+                                            inner: std::mem::replace(
+                                                inner,
+                                                Box::new(AttachmentBuilder::new(&[]).build()),
+                                            ),
+                                            err,
+                                        };
                                     }
-                                    Ok(None) => {
-                                        /* something happened,
-                                         * perhaps a worker thread
-                                         * panicked */
-                                        succeeded = false;
-                                        log::warn!(
-                                            "Could not decrypt encrypted message: check logs for \
-                                             any errors",
-                                        );
-                                    }
-                                    Ok(Some(Ok((metadata, decrypted_bytes)))) => {
+                                    Ok(Ok((metadata, decrypted_bytes))) => {
                                         succeeded = true;
                                         let plaintext = Box::new(
                                             AttachmentBuilder::new(&decrypted_bytes).build(),
@@ -1200,20 +1179,6 @@ impl Component for EnvelopeView {
                                             plaintext,
                                             plaintext_display,
                                             description: format!("{metadata:?}"),
-                                        };
-                                    }
-                                    Ok(Some(Err(error))) => {
-                                        succeeded = false;
-                                        log::error!(
-                                            "Could not decrypt encrypted message: {}",
-                                            error
-                                        );
-                                        *d = AttachmentDisplay::EncryptedFailed {
-                                            inner: std::mem::replace(
-                                                inner,
-                                                Box::new(AttachmentBuilder::new(&[]).build()),
-                                            ),
-                                            error,
                                         };
                                     }
                                 }

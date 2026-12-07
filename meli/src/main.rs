@@ -243,7 +243,6 @@ fn run_app(mut opt: Opt) -> melib::error::Result<()> {
                         },
                         ThreadEvent::JobFinished(id) => {
                             log::trace!("Job finished {}", id);
-                            state.context.main_loop_handler.job_executor.set_job_finished(id);
                             if state.ipc_jobs.swap_remove(&id).is_none() {
                                 for account in state.context.accounts.values_mut() {
                                     if account.process_event(&id) {
