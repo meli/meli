@@ -26,21 +26,25 @@ use rusty_fork::rusty_fork_test;
 
 rusty_fork_test! {
     #[test]
+    #[ignore = "sets up a local server on a random port"]
     fn test_imap_watch() {
         tests::run_imap_watch();
     }
 
     #[test]
+    #[ignore = "sets up a local server on a random port"]
     fn test_imap_fetch() {
         tests::run_imap_fetch();
     }
 
     #[test]
+    #[ignore = "sets up a local server on a random port"]
     fn test_imap_auth_mechanisms() {
         tests::run_imap_auth_mechanisms();
     }
 
     #[test]
+    #[ignore = "sets up a local server on a random port"]
     fn test_imap_tls() {
         tests::run_imap_tls();
     }

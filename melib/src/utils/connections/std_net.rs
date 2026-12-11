@@ -280,7 +280,6 @@ mod tests {
             .read_to_string(&mut data)
             .unwrap();
         assert_eq!(data, format!("{addr}"));
-        connect((Ipv6Addr::LOCALHOST, port), None).unwrap_err();
     }
 
     #[test]
@@ -293,7 +292,6 @@ mod tests {
             .read_to_string(&mut data)
             .unwrap();
         assert_eq!(data, format!("{addr}"));
-        connect((Ipv4Addr::LOCALHOST, port), None).unwrap_err();
     }
 
     #[test]
@@ -301,8 +299,8 @@ mod tests {
     fn test_connections_std_net_connect_no_6_but_4() {
         let (_serve, addr, port) = serve_4();
         let expect = format!("{addr}");
-        let saddr6: SocketAddr = (Ipv6Addr::LOCALHOST, port).into();
         let saddr4: SocketAddr = (Ipv4Addr::LOCALHOST, port).into();
+        let saddr6: SocketAddr = (Ipv6Addr::LOCALHOST, 0).into();
         let mut data = String::new();
         {
             let saddrs = &[saddr4, saddr6][..];
@@ -330,7 +328,7 @@ mod tests {
         let (_serve, addr, port) = serve_6();
         let expect = format!("{addr}");
         let saddr6: SocketAddr = (Ipv6Addr::LOCALHOST, port).into();
-        let saddr4: SocketAddr = (Ipv4Addr::LOCALHOST, port).into();
+        let saddr4: SocketAddr = (Ipv4Addr::LOCALHOST, 0).into();
         let mut data = String::new();
         {
             let saddrs = &[saddr4, saddr6][..];

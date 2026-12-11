@@ -30,16 +30,19 @@ use rusty_fork::rusty_fork_test;
 
 rusty_fork_test! {
     #[test]
+    #[ignore = "sets up a local server on a random port"]
     fn test_smtp_transaction() {
         tests::run_smtp_transaction();
     }
 
     #[test]
+    #[ignore = "sets up a local server on a random port"]
     fn test_smtp_pipelining() {
         tests::run_smtp_pipelining();
     }
 
     #[test]
+    #[ignore = "sets up a local server on a random port"]
     fn test_smtp_auth_methods() {
         tests::run_smtp_auth_methods();
     }

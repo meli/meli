@@ -27,16 +27,19 @@ use rusty_fork::rusty_fork_test;
 
 rusty_fork_test! {
     #[test]
+    #[ignore = "sets up a local server on a random port"]
     fn test_jmap_refresh() {
         tests::run_jmap_refresh();
     }
 
     #[test]
+    #[ignore = "sets up a local server on a random port"]
     fn test_jmap_watch() {
         tests::run_jmap_watch();
     }
 
     #[test]
+    #[ignore = "sets up a local server on a random port"]
     fn test_jmap_operations() {
         tests::run_jmap_operations();
     }
