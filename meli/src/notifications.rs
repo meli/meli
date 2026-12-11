@@ -20,7 +20,10 @@
  */
 
 //! Notification handling components
-use std::process::{Command, Stdio};
+use std::{
+    process::{Command, Stdio},
+    sync::Arc,
+};
 
 use melib::{
     error::{Result, ResultIntoError as _},
@@ -31,8 +34,9 @@ pub use system::*;
 
 use crate::{
     components::prelude::*,
+    jobs::JobExecutor,
     terminal::{cells::boundaries::create_box, Screen, Tty},
-    types::{ForkedProcess, NotificationType},
+    types::{ForkedProcess, NotificationType, RateLimit},
 };
 
 mod system {
@@ -59,13 +63,9 @@ mod system {
     }
 
     impl SystemNotifications {
-        pub fn new(context: &Context) -> Self {
+        pub fn new(job_executor: std::sync::Arc<crate::jobs::JobExecutor>) -> Self {
             Self {
-                rate_limit: RateLimit::new(
-                    1000,
-                    1000,
-                    context.main_loop_handler.job_executor.clone(),
-                ),
+                rate_limit: RateLimit::new(1000, 1000, job_executor),
                 id: ComponentId::default(),
             }
         }
@@ -230,9 +230,9 @@ pub struct NotificationRouter {
 
 impl NotificationRouter {
     /// Create a new [`NotificationRouter`] component.
-    pub fn new(context: &Context) -> Self {
+    pub fn new(job_executor: Arc<JobExecutor>) -> Self {
         Self {
-            system: SystemNotifications::new(context),
+            system: SystemNotifications::new(job_executor),
             id: ComponentId::default(),
         }
     }
@@ -366,6 +366,8 @@ struct DisplayMessage {
 pub struct DisplayMessageBox {
     /// Stored messages.
     messages: Vec<DisplayMessage>,
+    /// Rate limiting for new notifications.
+    rate_limit: RateLimit,
     /// Timestamp of the latest time the widget was set to be displayed, used to
     /// calculate expiration (i.e. when to stop displaying it).
     pub expiration_start: Option<UnixTimestamp>,
@@ -387,9 +389,10 @@ pub struct DisplayMessageBox {
 
 impl DisplayMessageBox {
     /// Create a new [`DisplayMessageBox`] for this specific [`Screen`].
-    pub fn new(sc: &Screen<Tty>) -> Self {
+    pub fn new(sc: &Screen<Tty>, job_executor: Arc<JobExecutor>) -> Self {
         Self {
             messages: Vec::new(),
+            rate_limit: RateLimit::new(2, 3000, job_executor),
             expiration_start: None,
             pos: 0,
             active: false,
@@ -444,7 +447,7 @@ impl DisplayMessageBox {
     /// Trigger display of last message, if any.
     #[inline]
     pub fn arm(&mut self, context: &mut Context) {
-        if self.messages.is_empty() {
+        if self.messages.is_empty() || !self.rate_limit.tick() {
             return;
         }
         self.pos = self.messages.len().saturating_sub(1);

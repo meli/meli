@@ -583,7 +583,7 @@ impl State {
             } else {
                 Screen::draw_horizontal_segment_no_color
             });
-        let message_box = DisplayMessageBox::new(&screen);
+        let message_box = DisplayMessageBox::new(&screen, Arc::clone(&job_executor));
         let component_states = xdg::BaseDirectories::with_prefix("meli")
             .ok()
             .and_then(|d| d.place_state_file("component_states.json").ok())

@@ -103,7 +103,7 @@ fn run_app(mut opt: Opt) -> melib::error::Result<()> {
 
         state.register_component(Box::new(StatusBar::new(&state.context, window)));
         state.register_component(Box::new(meli::notifications::NotificationRouter::new(
-            &state.context,
+            std::sync::Arc::clone(&state.context.main_loop_handler.job_executor),
         )));
     }
     let enter_command_mode: Key = state

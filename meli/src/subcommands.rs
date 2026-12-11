@@ -23,6 +23,7 @@ use std::{
     io::prelude::*,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::Arc,
 };
 
 use crossbeam::channel::{Receiver, Sender};
@@ -177,10 +178,7 @@ pub fn view(
         .chain_err_summary(|| format!("Could not read from `{}`", path.display()))?;
 
     if bytes.starts_with(b"From ") {
-        use std::{
-            collections::HashMap,
-            sync::{Arc, Mutex},
-        };
+        use std::{collections::HashMap, sync::Mutex};
 
         use melib::{
             conf::AccountSettings,
@@ -249,7 +247,7 @@ pub fn view(
             window,
         )));
         state.register_component(Box::new(crate::notifications::NotificationRouter::new(
-            &state.context,
+            Arc::clone(&state.context.main_loop_handler.job_executor),
         )));
         return Ok(state);
     }
@@ -361,7 +359,7 @@ pub fn tool(path: Option<PathBuf>, opt: ToolOpt) -> Result<()> {
             let imap = melib::imap::ImapType::new(
                 &account_conf.account,
                 Default::default(),
-                melib::backends::BackendEventConsumer::new(std::sync::Arc::new(|_, _| {})),
+                melib::backends::BackendEventConsumer::new(Arc::new(|_, _| {})),
             )?;
 
             std::thread::spawn(move || {
@@ -434,7 +432,7 @@ pub fn tool(path: Option<PathBuf>, opt: ToolOpt) -> Result<()> {
                 Default::default(),
                 account.clone(),
                 &account_conf.account,
-                melib::backends::BackendEventConsumer::new(std::sync::Arc::new(|_, _| {})),
+                melib::backends::BackendEventConsumer::new(Arc::new(|_, _| {})),
             )?;
 
             std::thread::spawn(move || {
