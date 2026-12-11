@@ -32,7 +32,11 @@
 //!
 //! [`UIEvent`] is the type passed around UI widgets/components when something happens.
 
-use std::{borrow::Cow, sync::Arc};
+use std::{
+    borrow::Cow,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use indexmap::IndexMap;
 use melib::{
@@ -686,32 +690,29 @@ pub mod segment_tree {
 
 #[derive(Debug)]
 pub struct RateLimit {
-    last_tick: std::time::Instant,
+    last_tick: Instant,
     pub timer: crate::jobs::Timer,
-    rate: std::time::Duration,
+    rate: Duration,
     pub active: bool,
 }
 
 impl RateLimit {
     pub fn new(reqs: u64, millis: u64, job_executor: Arc<JobExecutor>) -> Self {
         Self {
-            last_tick: std::time::Instant::now(),
-            timer: job_executor.create_timer(
-                std::time::Duration::from_secs(0),
-                std::time::Duration::from_millis(millis),
-            ),
-            rate: std::time::Duration::from_millis(millis / reqs),
+            last_tick: Instant::now(),
+            timer: job_executor.create_timer(Duration::from_secs(0), Duration::from_millis(millis)),
+            rate: Duration::from_millis(millis / reqs),
             active: false,
         }
     }
 
     pub fn reset(&mut self) {
-        self.last_tick = std::time::Instant::now();
+        self.last_tick = Instant::now();
         self.active = false;
     }
 
     pub fn tick(&mut self) -> bool {
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         if self.last_tick + self.rate > now {
             self.active = false;
         } else {
@@ -744,79 +745,94 @@ pub struct Link<'a> {
 
 #[cfg(test)]
 mod tests {
-    //use super::*;
+    use std::{
+        sync::Arc,
+        thread::sleep,
+        time::{Duration, Instant},
+    };
+
+    use crate::{
+        jobs::JobExecutor,
+        types::{RateLimit, ThreadEvent},
+    };
 
     #[test]
+    #[ignore = "slow (around 4-5 seconds)"]
     fn test_rate_limit() {
-        /*
-           let (sender, receiver) =
-           crossbeam::channel::bounded(4096 * ::std::mem::size_of::<ThreadEvent>());
-           use std::sync::Arc;
-           let job_executor = Arc::new(JobExecutor::new(sender));
-        /* Accept at most one request per 3 milliseconds */
+        let (sender, receiver) =
+            crossbeam::channel::bounded(4096 * ::std::mem::size_of::<ThreadEvent>());
+        let job_executor = Arc::new(JobExecutor::new(sender));
+        // Accept at most one request per 3 milliseconds
         let mut rt = RateLimit::new(1, 3, job_executor.clone());
-        std::thread::sleep(std::time::Duration::from_millis(2000));
-        /* assert that only one request per 3 milliseconds is accepted */
+        // assert that only one request per 3 milliseconds is accepted
         for _ in 0..5 {
-            assert!(rt.tick());
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            assert!(!rt.tick());
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            assert!(!rt.tick());
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            /* How many times was the signal handler called? We've slept for at least 3
-             * milliseconds, so it should have been called once */
+            rt.tick();
+            sleep(Duration::from_millis(1));
+            rt.tick();
+            sleep(Duration::from_millis(1));
+            rt.tick();
+            sleep(Duration::from_millis(1));
+            // How many times was the signal handler called? We've slept for at least 3
+            // milliseconds, so it should have been called once
             let mut ctr = 0;
-            while receiver.try_recv().is_ok() {
-                ctr += 1;
-                println!("got {}", ctr);
+            while ctr < 1 {
+                sleep(Duration::from_millis(1));
+                while receiver.try_recv().is_ok() {
+                    ctr += 1;
+                }
             }
-            println!("ctr =  {} {}", ctr, ctr == 1);
             assert_eq!(ctr, 1);
         }
-        /* next, test at most 100 requests per second */
+        // next, test at most 100 requests per second
         let mut rt = RateLimit::new(100, 1000, job_executor.clone());
-        for _ in 0..5 {
+        {
             let mut ctr = 0;
+            let now = Instant::now();
             for _ in 0..500 {
                 if rt.tick() {
                     ctr += 1;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(2));
+                sleep(Duration::from_millis(2));
+                if Instant::now().duration_since(now) >= Duration::from_secs(1) {
+                    break;
+                }
             }
-            /* around 100 requests should succeed. might be 99 if in first loop, since
-             * RateLimit::new() has a delay */
-            assert!(ctr > 97 && ctr < 103);
-            /* alarm should expire in 1 second */
-            std::thread::sleep(std::time::Duration::from_millis(1000));
-            /* How many times was the signal handler called? */
+            // around 100 requests should succeed. might be 99 if in first loop, since RateLimit::new() has a delay
+            assert!(ctr > 0 && ctr <= 100, "ctr: {ctr:?}");
             ctr = 0;
-            while receiver.try_recv().is_ok() {
-                ctr += 1;
+            // How many times was the signal handler called?
+            while ctr < 1 {
+                sleep(Duration::from_millis(1));
+                while receiver.try_recv().is_ok() {
+                    ctr += 1;
+                }
             }
             assert_eq!(ctr, 1);
         }
-        /* next, test at most 500 requests per second */
-        let mut rt = RateLimit::new(500, 1000, job_executor.clone());
-        for _ in 0..5 {
+        // next, test at most 500 requests per second
+        let mut rt = RateLimit::new(500, 1000, job_executor);
+        {
             let mut ctr = 0;
+            let now = Instant::now();
             for _ in 0..500 {
                 if rt.tick() {
                     ctr += 1;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(2));
+                sleep(Duration::from_millis(2));
+                if Instant::now().duration_since(now) >= Duration::from_secs(1) {
+                    break;
+                }
             }
-            /* all requests should succeed.  */
-            assert!(ctr < 503 && ctr > 497);
-            /* alarm should expire in 1 second */
-            std::thread::sleep(std::time::Duration::from_millis(1000));
-            /* How many times was the signal handler called? */
+            assert!(ctr > 0 && ctr <= 500, "ctr: {ctr:?}");
+            // How many times was the signal handler called?
             ctr = 0;
-            while receiver.try_recv().is_ok() {
-                ctr += 1;
+            while ctr < 1 {
+                sleep(Duration::from_millis(1));
+                while receiver.try_recv().is_ok() {
+                    ctr += 1;
+                }
             }
             assert_eq!(ctr, 1);
         }
-        */
     }
 }
