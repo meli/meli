@@ -1433,43 +1433,12 @@ impl Migration for SmtpAuthTokenCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rusty_fork::rusty_fork_test;
 
     use melib::utils::logging::{LogLevel, Logger};
 
-    rusty_fork_test! {
-            #[test]
-            fn test_version_migration_server_password_command() {
-                run_version_migration_server_password_command()
-            }
-
-            #[test]
-            fn test_contacts_refactor() {
-                run_contacts_refactor()
-            }
-
-            #[test]
-            fn test_contact_backend_refactor() {
-                run_contact_backend_refactor()
-            }
-
-        #[test]
-        fn test_jscontact_conversion() {
-            run_jscontact_conversion()
-        }
-
-        #[test]
-        fn test_smtp_auth_password_command() {
-            run_test_smtp_auth_password_command()
-        }
-
-        #[test]
-        fn test_smtp_auth_token_command() {
-            run_test_smtp_auth_token_command()
-        }
-    }
-
-    fn run_version_migration_server_password_command() {
+    #[test_fork::fork]
+    #[test]
+    fn test_version_migration_server_password_command() {
         let _logger = Logger::new_with(LogLevel::TRACE, true);
         let input = r#"
 accounts.imap2 = { format = "imap", server_password_command = "echo hunter2" } 
@@ -1525,7 +1494,9 @@ server_password = "hunter2"
         assert_eq!(doc.to_string(), input);
     }
 
-    fn run_contacts_refactor() {
+    #[test_fork::fork]
+    #[test]
+    fn test_contacts_refactor() {
         let tempdir = tempfile::tempdir().unwrap();
         const PREVIOUS: &str = r#"{"display_name":"user1@example.com","cards":{"16178106601568626693":{"id":"16178106601568626693","title":"","name":"User 2","additionalname":"","name_prefix":"","name_suffix":"","birthday":null,"email":"user2@example.com","url":"","key":"","color":0,"last_edited":1740521725,"extra_properties":{},"external_resource":false}}}"#;
         #[allow(non_snake_case)]
@@ -1558,7 +1529,9 @@ server_password = "hunter2"
         );
     }
 
-    fn run_contact_backend_refactor() {
+    #[test_fork::fork]
+    #[test]
+    fn test_contact_backend_refactor() {
         let _logger = Logger::new_with(LogLevel::TRACE, true);
         let input = r#"
 [accounts.imap]
@@ -1596,7 +1569,9 @@ contacts = { notmuch_address_book_query = { type = "NotmuchAddress", value = "no
         assert_eq!(doc.to_string(), input);
     }
 
-    fn run_jscontact_conversion() {
+    #[test_fork::fork]
+    #[test]
+    fn test_jscontact_conversion() {
         let _logger = Logger::new_with(LogLevel::TRACE, true);
         let tempdir = tempfile::tempdir().unwrap();
         const PREVIOUS: &str = r#"{"16178106601568626693":{"id":"16178106601568626693","title":"","name":"User 2","additionalname":"","name_prefix":"","name_suffix":"","birthday":null,"email":"user2@example.com","url":"","key":"","color":0,"last_edited":1740521725,"extra_properties":{},"external_resource":false}}"#;
@@ -1638,7 +1613,9 @@ contacts = { notmuch_address_book_query = { type = "NotmuchAddress", value = "no
         );
     }
 
-    fn run_test_smtp_auth_password_command() {
+    #[test_fork::fork]
+    #[test]
+    fn test_smtp_auth_password_command() {
         let _logger = Logger::new_with(LogLevel::TRACE, true);
         let input = r#"
 accounts.imap2 = { send_mail = { auth = { type = "auto", username = "user@example.com", password = { type = "raw", value = "hunter2" } }, security = { type = "STARTTLS" } } }
@@ -1668,7 +1645,9 @@ send_mail = { auth = { type = "auto", username = "user@example.com", password = 
         assert_eq!(doc.to_string(), input);
     }
 
-    fn run_test_smtp_auth_token_command() {
+    #[test_fork::fork]
+    #[test]
+    fn test_smtp_auth_token_command() {
         let _logger = Logger::new_with(LogLevel::TRACE, true);
         let input = r#"
 accounts.imap2 = { send_mail = { auth = { type = "xoauth2", token_command = "echo hunter2" } } }

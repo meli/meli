@@ -24,13 +24,12 @@
 
 use futures::prelude::*;
 use melib::utils::logging::{LogLevel, Logger};
-use rusty_fork::rusty_fork_test;
 use smol::net::{TcpListener, TcpStream};
 use tempfile::TempDir;
 
 use crate::types::{ThreadEvent, UIEvent};
 
-rusty_fork_test! {
+#[test_fork::fork]
 #[test]
 fn varlink() {
     let _logger = Logger::new_with(LogLevel::TRACE, true);
@@ -108,5 +107,4 @@ fn varlink() {
     drop(server);
 
     _ = temp_dir.close();
-}
 }

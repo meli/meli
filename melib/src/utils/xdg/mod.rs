@@ -339,18 +339,21 @@ fn drop_right_whitespace(mut vec: Vec<u8>) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use rusty_fork::rusty_fork_test;
 
     use super::*;
 
-    rusty_fork_test! {
-        #[test]
-        fn test_xdg_various_mimes() {
-            run_various_mimes();
+    #[test]
+    fn test_xdg_ini_parse() {
+        let ini = Ini(String::from("[foo]\n# comment\nbar=baz\n\n[bar]\nbar=foo"));
+        for (key, value) in ini.iter_section("foo") {
+            assert_eq!(key, "bar");
+            assert_eq!(value, "baz");
         }
     }
 
-    fn run_various_mimes() {
+    #[test_fork::fork]
+    #[test]
+    fn test_xdg_various_mimes() {
         let tempdir = tempfile::tempdir().unwrap();
 
         let applications_dir = tempdir.path().join(".local/share/applications");
@@ -412,14 +415,5 @@ mod tests {
             )
             .to_string()
         );
-    }
-
-    #[test]
-    fn test_xdg_ini_parse() {
-        let ini = Ini(String::from("[foo]\n# comment\nbar=baz\n\n[bar]\nbar=foo"));
-        for (key, value) in ini.iter_section("foo") {
-            assert_eq!(key, "bar");
-            assert_eq!(value, "baz");
-        }
     }
 }

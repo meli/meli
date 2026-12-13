@@ -19,7 +19,6 @@
 // along with meli. If not, see <http://www.gnu.org/licenses/>.
 
 use melib::email::attachments::{Attachment, AttachmentBuilder};
-use rusty_fork::rusty_fork_test;
 use smallvec::SmallVec;
 
 use crate::{
@@ -31,7 +30,7 @@ use crate::{
     types::UIEvent,
 };
 
-rusty_fork_test! {
+#[test_fork::fork]
 #[test]
 fn test_view_filter_text_plain() {
     let bytes = b"Content-Transfer-Encoding: 8bit
@@ -47,6 +46,7 @@ foobar
     assert_eq!(&value.content_type.to_string(), "text/plain");
 }
 
+#[test_fork::fork]
 #[test]
 fn test_view_filter_text_html() {
     let bytes = b"Content-Transfer-Encoding: 8bit
@@ -62,6 +62,7 @@ foobar
     assert_eq!(&value.content_type.to_string(), "text/html");
 }
 
+#[test_fork::fork]
 #[test]
 fn test_view_filter_multipart_alternative_plain_and_html() {
     let bytes = b"Content-Transfer-Encoding: 8bit
@@ -91,6 +92,7 @@ html foobar
     assert_eq!(&value.content_type.to_string(), "text/plain");
 }
 
+#[test_fork::fork]
 #[test]
 fn test_view_filter_multipart_alternative_empty_plain_and_html() {
     let bytes = b"Content-Transfer-Encoding: 8bit
@@ -123,6 +125,7 @@ html foobar
     assert_eq!(&value.content_type.to_string(), "text/plain");
 }
 
+#[test_fork::fork]
 #[test]
 fn test_view_filter_multipart_relative_cids() {
     const RFC2392: &str = r#"Date: Sat, 01 Aug 1998 02:00:00 +0200
@@ -245,5 +248,4 @@ RAsUgFNAADs=
     );
     drop(ctx);
     _ = tempdir.close();
-}
 }

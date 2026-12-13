@@ -28,7 +28,6 @@ use melib::{
     maildir::MaildirType,
     utils::logging::{LogLevel, Logger},
 };
-use rusty_fork::rusty_fork_test;
 use tempfile::TempDir;
 
 use crate::{
@@ -183,14 +182,9 @@ fn new_maildir_backend(
     Ok((root_mailbox, account_conf.into(), maildir))
 }
 
-rusty_fork_test! {
+#[test_fork::fork]
 #[test]
-    fn test_accounts_mailbox_by_path_error_msg() {
-        run_accounts_mailbox_by_path_error_msg();
-    }
-}
-
-fn run_accounts_mailbox_by_path_error_msg() {
+fn test_accounts_mailbox_by_path_error_msg() {
     const ACCOUNT_NAME: &str = "test";
 
     let _logger = Logger::new_with(LogLevel::TRACE, true);

@@ -291,14 +291,13 @@ mod tests {
         compose::Draft,
         headers::HeaderName,
     };
-    use rusty_fork::rusty_fork_test;
 
     use crate::{
         mail::compose::hooks::{EMPTYDRAFTWARN, HEADERWARN, MISSINGATTACHMENTWARN, PASTDATEWARN},
         state::Context,
     };
 
-    rusty_fork_test! {
+    #[test_fork::fork]
     #[test]
     fn test_draft_hook_datewarn() {
         let tempdir = tempfile::tempdir().unwrap();
@@ -321,6 +320,7 @@ mod tests {
         );
     }
 
+    #[test_fork::fork]
     #[test]
     fn test_draft_hook_headerwarn() {
         let tempdir = tempfile::tempdir().unwrap();
@@ -379,6 +379,7 @@ mod tests {
         );
     }
 
+    #[test_fork::fork]
     #[test]
     fn test_draft_hook_missingattachmentwarn() {
         let tempdir = tempfile::tempdir().unwrap();
@@ -432,6 +433,7 @@ mod tests {
         hook(&mut ctx, &mut draft).unwrap();
     }
 
+    #[test_fork::fork]
     #[test]
     fn test_draft_hook_emptydraftwarn() {
         let tempdir = tempfile::tempdir().unwrap();
@@ -451,6 +453,5 @@ mod tests {
         println!("Check that non-empty draft produces no warning…");
         draft.set_header(HeaderName::SUBJECT, "Ping".into());
         hook(&mut ctx, &mut draft).unwrap();
-    }
     }
 }

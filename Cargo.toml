@@ -13,7 +13,7 @@ log = { version = "0.4", features = ["std"] }
 nix = { version = "0.30", default-features = false }
 nom = { version = "7" }
 regex = { version = "1" }
-rusty-fork = { version = "0.3.0" }
+test-fork = { version = "0.1.8" }
 serde = { version = "1" }
 serde_derive = { version = "1" }
 serde_json = { version = "1" }

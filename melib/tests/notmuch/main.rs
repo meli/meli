@@ -23,21 +23,7 @@
 #![cfg(feature = "notmuch")]
 #![allow(clippy::print_stderr)]
 
-use rusty_fork::rusty_fork_test;
-
-rusty_fork_test! {
-    #[test]
-    fn test_notmuch_watch() {
-        tests::run_notmuch_watch();
-    }
-
-    #[test]
-    fn test_notmuch_refresh() {
-        tests::run_notmuch_refresh();
-    }
-}
-
-pub mod tests {
+mod tests {
     use std::{
         collections::VecDeque,
         path::PathBuf,
@@ -209,7 +195,9 @@ other_email=test2@example.com;test3@example.com
 
     /// Test that `NotmuchDb::watch` `Stream` returns the expected `Refresh`
     /// events when altering the mail store in the filesystem.
-    pub fn run_notmuch_watch() {
+    #[test_fork::fork]
+    #[test]
+    fn test_notmuch_watch() {
         let mut _logger = Logger::new_with(LogLevel::TRACE, true);
         let library_file_path = skip_test_if_notmuch_not_installed!();
         let temp_dir = TempDir::new().unwrap();
@@ -363,7 +351,9 @@ hello world.
 
     /// Test that `NotmuchDb::refresh` returns the expected `Refresh` events
     /// when altering the mail store in the filesystem.
-    pub fn run_notmuch_refresh() {
+    #[test_fork::fork]
+    #[test]
+    fn test_notmuch_refresh() {
         let mut _logger = Logger::new_with(LogLevel::TRACE, true);
         let library_file_path = skip_test_if_notmuch_not_installed!();
         let temp_dir = TempDir::new().unwrap();

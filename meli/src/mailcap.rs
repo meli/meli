@@ -652,7 +652,6 @@ mod tests {
         },
         utils::logging::{LogLevel, Logger},
     };
-    use rusty_fork::rusty_fork_test;
 
     use super::*;
 
@@ -2120,14 +2119,9 @@ is 50 \% Greek to me" \; cat %s; copiousoutput"#;
         assert!(parser.is_empty(), "{parser:?}");
     }
 
-    rusty_fork_test! {
-        #[test]
-        fn test_mailcap_execution() {
-            run_mailcap_execution();
-        }
-    }
-
-    fn run_mailcap_execution() {
+    #[test_fork::fork]
+    #[test]
+    fn test_mailcap_execution() {
         let _logger = Logger::new_with(LogLevel::TRACE, true);
         let temp_dir = tempfile::tempdir().unwrap();
         for var in [

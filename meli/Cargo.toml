@@ -98,9 +98,9 @@ assert_cmd = { version = "2" }
 flate2 = { workspace = true }
 predicates = { version = "3" }
 regex = { workspace = true }
-rusty-fork = { workspace = true }
 serde_test2 = { workspace = true }
 tempfile = { workspace = true }
+test-fork = { workspace = true }
 
 [lints]
 workspace = true

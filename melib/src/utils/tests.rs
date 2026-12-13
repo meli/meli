@@ -27,10 +27,9 @@ use std::{
     path::Path,
 };
 
-use rusty_fork::rusty_fork_test;
 use tempfile::TempDir;
 
-rusty_fork_test! {
+#[test_fork::fork]
 #[test]
 #[ignore]
 fn test_shellexpandtrait() {
@@ -150,10 +149,9 @@ fn test_shellexpandtrait() {
         Completions::Entries(entries) if !entries.is_empty()));
     _ = tmp_dir.close();
 }
-}
 
 #[cfg(target_os = "linux")]
-rusty_fork_test! {
+#[test_fork::fork]
 #[test]
 #[ignore]
 fn test_shellexpandtrait_impls() {
@@ -262,7 +260,6 @@ fn test_shellexpandtrait_impls() {
         Completions::IsDirectory
     );
     _ = tmp_dir.close();
-}
 }
 
 // Only test on platforms that support OFD locking.

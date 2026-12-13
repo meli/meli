@@ -20,25 +20,13 @@
 //
 // SPDX-License-Identifier: EUPL-1.2 OR GPL-3.0-or-later
 
-use rusty_fork::rusty_fork_test;
-
 use crate::{
     terminal::{Screen, Virtual},
     utilities::widgets::ScrollBar,
 };
 
-rusty_fork_test! {
-    #[test]
-    fn test_utilities_text_input_field() {
-        utilities_text_input_field()
-    }
-
-    #[test]
-    fn test_utilities_scrollbar() {
-        utilities_scrollbar()
-    }
-}
-
+#[test_fork::fork]
+#[test]
 fn utilities_text_input_field() {
     use melib::text::TextProcessing as _;
 
@@ -197,6 +185,8 @@ fn utilities_text_input_field() {
     _ = tmpdir.close();
 }
 
+#[test_fork::fork]
+#[test]
 fn utilities_scrollbar() {
     macro_rules! assert_eq_grid {
         ($i:expr, $left:expr, $right:expr) => {{

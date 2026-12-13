@@ -26,28 +26,6 @@
 
 #![cfg(feature = "smtp")]
 
-use rusty_fork::rusty_fork_test;
-
-rusty_fork_test! {
-    #[test]
-    #[ignore = "sets up a local server on a random port"]
-    fn test_smtp_transaction() {
-        tests::run_smtp_transaction();
-    }
-
-    #[test]
-    #[ignore = "sets up a local server on a random port"]
-    fn test_smtp_pipelining() {
-        tests::run_smtp_pipelining();
-    }
-
-    #[test]
-    #[ignore = "sets up a local server on a random port"]
-    fn test_smtp_auth_methods() {
-        tests::run_smtp_auth_methods();
-    }
-}
-
 pub mod server {
     use std::{
         collections::VecDeque,
@@ -762,7 +740,7 @@ pub mod server {
     }
 }
 
-pub mod tests {
+mod tests {
     use std::thread;
 
     use futures::{channel::mpsc::unbounded, executor::block_on};
@@ -817,7 +795,10 @@ pub mod tests {
     }
 
     /// Run a simple SMTP transaction without credential authentication.
-    pub fn run_smtp_transaction() {
+    #[test_fork::fork]
+    #[test]
+    #[ignore = "sets up a local server on a random port"]
+    fn test_smtp_transaction() {
         let _test = setup();
         let (server_event_sender, server_event_receiver) = unbounded();
         let server = SmtpServer::new(
@@ -922,7 +903,10 @@ hello world.
         _ = smtp_handle.join().unwrap();
     }
 
-    pub fn run_smtp_pipelining() {
+    #[test_fork::fork]
+    #[test]
+    #[ignore = "sets up a local server on a random port"]
+    fn test_smtp_pipelining() {
         let _test = setup();
         let (server_event_sender, server_event_receiver) = unbounded();
         let server = SmtpServer::new(
@@ -1050,7 +1034,10 @@ hello world.
         _ = smtp_handle.join().unwrap();
     }
 
-    pub fn run_smtp_auth_methods() {
+    #[test_fork::fork]
+    #[test]
+    #[ignore = "sets up a local server on a random port"]
+    fn test_smtp_auth_methods() {
         let _test = setup();
         let (server_event_sender, server_event_receiver) = unbounded();
         let server = SmtpServer::new(

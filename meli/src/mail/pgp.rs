@@ -821,7 +821,6 @@ mod tests {
         gpgme::{EngineInfo, Protocol},
         utils::logging::{LogLevel, Logger},
     };
-    use rusty_fork::rusty_fork_test;
 
     use super::*;
 
@@ -899,37 +898,6 @@ iy22S9oOhvpIcPXS/GjgUQMrImZNsmCwx4kiQ9Dex7Xs+hKkp1+siM9P2XS5iiDm
 ";
 
     const CLEARTEXT_SIGNATURE: &[u8] = b"-----BEGIN PGP SIGNED MESSAGE-----\r\nHash: SHA512\r\n\r\nSample text for gpg signing\r\n\r\n-----BEGIN PGP SIGNATURE-----\r\n\r\nwsC7BAEBCgBvBYJqpsT9CRDMLpY8mZdRY0cUAAAAAAAeACBzYWx0QG5vdGF0aW9u\r\ncy5zZXF1b2lhLXBncC5vcme0O9QbQebgQFHUXDJ4BoXVa2gQocfWivPCQ1vnV0oE\r\nPxYhBK7cEfvOLXRr+L9xZswuljyZl1FjAABKcwf/U6P77F1e0JfG32SdlX8KRar/\r\nxxOBY4rewWFe0LX0iMICRXcoMuPDBa85V1IVY9zKxHfxXuk2Vyy7QK+UjKXPRK9X\r\nYJzN/h181kcAeuV/4FtGqbSa9cg0OWHvoA1trgppK+EaLtiQ/QOpZegOB0ACI+dv\r\nvm275yNfh3VZecUWLJ3qLxPqmB55/7/4EO56yc0Y9/dus9kACnvEI37k9AiVdniR\r\n/WXgZ9Vfr0FPLlWluwJEdRY+eNrfa4dlh+LbACDhtGE04bKyy9YzSMNVqky5gAxp\r\nOc8CN9JSZ1EJryg0qcAdFQYj4wpXQgl7Tn29eJeOGxjoozjjM6gwHUmBGQ6fSw==\r\n=XkqT\r\n-----END PGP SIGNATURE-----\r\n";
-
-    rusty_fork_test! {
-        #[test]
-        /// Test that a generated signature is valid.
-        fn test_gpg_signatures() {
-            run_gpg_signatures();
-        }
-
-        #[test]
-        /// Test that we can verify and decrypt cleartext messages
-        fn test_gpg_cleartext() {
-            run_gpg_cleartext();
-        }
-
-        #[test]
-        /// Test that we can encrypt/decrypt
-        fn test_gpg_encryption() {
-            run_gpg_encryption();
-        }
-
-        #[test]
-        fn test_gpg_cli() {
-            run_gpg_cli();
-        }
-
-        #[cfg(feature = "sequoia")]
-        #[test]
-        fn test_gpg_and_sequoia() {
-            run_gpg_and_sequoia();
-        }
-    }
 
     struct GpgTest {
         _logger: Logger,
@@ -1016,7 +984,10 @@ iy22S9oOhvpIcPXS/GjgUQMrImZNsmCwx4kiQ9Dex7Xs+hKkp1+siM9P2XS5iiDm
         })
     }
 
-    fn run_gpg_signatures() {
+    #[test_fork::fork]
+    #[test]
+    /// Test that a generated signature is valid.
+    fn test_gpg_signatures() {
         let Some(GpgTest {
             _logger,
             tempdir,
@@ -1138,7 +1109,10 @@ iy22S9oOhvpIcPXS/GjgUQMrImZNsmCwx4kiQ9Dex7Xs+hKkp1+siM9P2XS5iiDm
         _ = tempdir.close();
     }
 
-    fn run_gpg_encryption() {
+    #[test_fork::fork]
+    #[test]
+    /// Test that we can encrypt/decrypt
+    fn test_gpg_encryption() {
         let Some(GpgTest {
             _logger,
             tempdir,
@@ -1291,7 +1265,10 @@ iy22S9oOhvpIcPXS/GjgUQMrImZNsmCwx4kiQ9Dex7Xs+hKkp1+siM9P2XS5iiDm
         _ = tempdir.close();
     }
 
-    fn run_gpg_cleartext() {
+    #[test_fork::fork]
+    #[test]
+    /// Test that we can verify and decrypt cleartext messages
+    fn test_gpg_cleartext() {
         let Some(GpgTest {
             _logger,
             tempdir,
@@ -1331,8 +1308,9 @@ iy22S9oOhvpIcPXS/GjgUQMrImZNsmCwx4kiQ9Dex7Xs+hKkp1+siM9P2XS5iiDm
         _ = tempdir.close();
     }
 
-    #[cfg(test)]
-    fn run_gpg_cli() {
+    #[test_fork::fork]
+    #[test]
+    fn test_gpg_cli() {
         let Some(GpgTest {
             _logger,
             tempdir,
@@ -1525,7 +1503,9 @@ iy22S9oOhvpIcPXS/GjgUQMrImZNsmCwx4kiQ9Dex7Xs+hKkp1+siM9P2XS5iiDm
     }
 
     #[cfg(feature = "sequoia")]
-    fn run_gpg_and_sequoia() {
+    #[test_fork::fork]
+    #[test]
+    fn test_gpg_and_sequoia() {
         let Some(GpgTest {
             _logger,
             tempdir,

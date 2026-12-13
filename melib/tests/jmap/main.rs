@@ -23,28 +23,6 @@
 #![cfg(feature = "jmap")]
 #![allow(clippy::print_stderr)]
 
-use rusty_fork::rusty_fork_test;
-
-rusty_fork_test! {
-    #[test]
-    #[ignore = "sets up a local server on a random port"]
-    fn test_jmap_refresh() {
-        tests::run_jmap_refresh();
-    }
-
-    #[test]
-    #[ignore = "sets up a local server on a random port"]
-    fn test_jmap_watch() {
-        tests::run_jmap_watch();
-    }
-
-    #[test]
-    #[ignore = "sets up a local server on a random port"]
-    fn test_jmap_operations() {
-        tests::run_jmap_operations();
-    }
-}
-
 pub mod server {
     use std::{
         net::{SocketAddr, TcpListener},
@@ -1259,7 +1237,7 @@ pub mod server {
     }
 }
 
-pub mod tests {
+mod tests {
     use std::{
         net::TcpListener,
         sync::{Arc, Mutex},
@@ -1278,7 +1256,10 @@ pub mod tests {
 
     /// Test that `JmapType::refresh` returns the expected `Refresh` events when
     /// altering the mail store in the jmap server.
-    pub fn run_jmap_refresh() {
+    #[test_fork::fork]
+    #[test]
+    #[ignore = "sets up a local server on a random port"]
+    fn test_jmap_refresh() {
         let mut _logger = Logger::new_with(LogLevel::TRACE, true);
         let temp_dir = TempDir::new().unwrap();
         let backend_event_queue =
@@ -1510,7 +1491,10 @@ hello world.
     /// Test that `JmapType::watch` `Stream` returns the expected `Refresh`
     /// events when altering the mail store in the JMAP server, using eventSourceUrl-type instead
     /// of polling.
-    pub fn run_jmap_watch() {
+    #[test_fork::fork]
+    #[test]
+    #[ignore = "sets up a local server on a random port"]
+    fn test_jmap_watch() {
         let mut _logger = Logger::new_with(LogLevel::TRACE, true);
         let temp_dir = TempDir::new().unwrap();
         let backend_event_queue =
@@ -1736,7 +1720,10 @@ hello world.
     }
 
     /// Test various data operations
-    pub fn run_jmap_operations() {
+    #[test_fork::fork]
+    #[test]
+    #[ignore = "sets up a local server on a random port"]
+    fn test_jmap_operations() {
         let mut _logger = Logger::new_with(LogLevel::TRACE, true);
         let temp_dir = TempDir::new().unwrap();
         let backend_event_queue =

@@ -32,7 +32,6 @@ use melib::{
     maildir::MaildirType,
     utils::logging::{LogLevel, Logger},
 };
-use rusty_fork::rusty_fork_test;
 use tempfile::TempDir;
 
 use super::*;
@@ -100,7 +99,7 @@ fn new_maildir_backend(
     MaildirType::new(&account_conf, Default::default(), event_consumer)
 }
 
-rusty_fork_test! {
+#[test_fork::fork]
 #[test]
 fn test_sqlite3_reindex() {
     use futures::stream::TryStreamExt as _;
@@ -306,9 +305,7 @@ fn test_sqlite3_reindex() {
                 collection.insert(*env, mailbox_hash);
             }
             other => {
-                panic!(
-                    "Got unexpected BackendEvent from maildir backend: {other:?}"
-                );
+                panic!("Got unexpected BackendEvent from maildir backend: {other:?}");
             }
         }
     }
@@ -411,5 +408,4 @@ fn test_sqlite3_reindex() {
             .map(|env| env.hash())
             .collect::<HashSet<EnvelopeHash>>()
     );
-}
 }

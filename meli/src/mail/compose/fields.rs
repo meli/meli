@@ -160,18 +160,12 @@ pub(super) fn generic_address_validate_fn() -> Option<ValidateFn> {
 
 #[cfg(test)]
 mod tests {
-    use rusty_fork::rusty_fork_test;
 
     use super::*;
 
-    rusty_fork_test! {
-        #[test]
-        fn test_compose_address_complete() {
-            run_compose_address_complete();
-        }
-    }
-
-    fn run_compose_address_complete() {
+    #[test_fork::fork]
+    #[test]
+    fn test_compose_address_complete() {
         use melib::contacts::Card;
 
         let tempdir = tempfile::tempdir().unwrap();

@@ -23,22 +23,6 @@
 #![cfg(feature = "maildir")]
 #![allow(clippy::print_stderr)]
 
-use rusty_fork::rusty_fork_test;
-
-rusty_fork_test! {
-    #[test]
-    fn test_maildir_watch() {
-        run_maildir_watch();
-    }
-}
-
-rusty_fork_test! {
-    #[test]
-    fn test_maildir_refresh() {
-        run_maildir_refresh();
-    }
-}
-
 use std::{
     collections::VecDeque,
     path::PathBuf,
@@ -148,7 +132,9 @@ fn move_file(
 
 /// Test that `MaildirType::watch` `Stream` returns the expected `Refresh`
 /// events when altering the mail store in the filesystem.
-fn run_maildir_watch() {
+#[test_fork::fork]
+#[test]
+fn test_maildir_watch() {
     let mut _logger = Logger::new_with(LogLevel::TRACE, true);
     let temp_dir = TempDir::new().unwrap();
     let backend_event_queue = Arc::new(Mutex::new(VecDeque::with_capacity(16)));
@@ -303,7 +289,9 @@ hello world.
 
 /// Test that `MaildirType::watch` `Stream` returns the expected `Refresh`
 /// events when altering the mail store in the filesystem.
-fn run_maildir_refresh() {
+#[test_fork::fork]
+#[test]
+fn test_maildir_refresh() {
     let mut _logger = Logger::new_with(LogLevel::TRACE, true);
     let temp_dir = TempDir::new().unwrap();
     let backend_event_queue = Arc::new(Mutex::new(VecDeque::with_capacity(16)));

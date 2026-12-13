@@ -28,15 +28,7 @@ use std::{
 
 use assert_cmd::{assert::OutputAssertExt as _, Command};
 use predicates::prelude::*;
-use rusty_fork::rusty_fork_test;
 use tempfile::TempDir;
-
-rusty_fork_test! {
-#[test]
-fn test_cli_subcommands() {
-    run_cli_subcommands();
-}
-}
 
 type Env = BTreeMap<&'static str, PathBuf>;
 
@@ -429,7 +421,9 @@ fn config_not_exists_generate(env: &Env, conf: &Path) {
         );
 }
 
-fn run_cli_subcommands() {
+#[test_fork::fork]
+#[test]
+fn test_cli_subcommands() {
     for var in [
         "PAGER",
         "MANPATH",

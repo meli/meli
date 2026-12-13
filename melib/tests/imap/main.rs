@@ -22,34 +22,6 @@
 
 #![cfg(feature = "imap")]
 
-use rusty_fork::rusty_fork_test;
-
-rusty_fork_test! {
-    #[test]
-    #[ignore = "sets up a local server on a random port"]
-    fn test_imap_watch() {
-        tests::run_imap_watch();
-    }
-
-    #[test]
-    #[ignore = "sets up a local server on a random port"]
-    fn test_imap_fetch() {
-        tests::run_imap_fetch();
-    }
-
-    #[test]
-    #[ignore = "sets up a local server on a random port"]
-    fn test_imap_auth_mechanisms() {
-        tests::run_imap_auth_mechanisms();
-    }
-
-    #[test]
-    #[ignore = "sets up a local server on a random port"]
-    fn test_imap_tls() {
-        tests::run_imap_tls();
-    }
-}
-
 pub mod server {
     use std::{
         collections::{HashSet, VecDeque},
@@ -1737,7 +1709,7 @@ pub mod server {
     }
 }
 
-pub mod tests {
+mod tests {
     use std::{
         collections::VecDeque,
         net::TcpListener,
@@ -1855,7 +1827,10 @@ pub mod tests {
 
     /// Test that `ImapType::watch` `Stream` returns the expected `Refresh`
     /// events when altering the mail store in the IMAP server.
-    pub fn run_imap_watch() {
+    #[test_fork::fork]
+    #[test]
+    #[ignore = "sets up a local server on a random port"]
+    fn test_imap_watch() {
         let ImapTest {
             _logger,
             _temp_dir,
@@ -2153,8 +2128,11 @@ hello world 3.
         .unwrap();
     }
 
+    #[test_fork::fork]
+    #[test]
+    #[ignore = "sets up a local server on a random port"]
     /// Test that initial fetch state as well as cache resync works.
-    pub fn run_imap_fetch() {
+    fn test_imap_fetch() {
         // $ date -R -u -r 0
         let new_mail = Mail::new(
             br#"From: "some name" <some@example.com>
@@ -2467,8 +2445,11 @@ hello world 3.
         .unwrap();
     }
 
+    #[test_fork::fork]
+    #[test]
+    #[ignore = "sets up a local server on a random port"]
     /// Test that various auth mechanisms work as expected
-    pub(crate) fn run_imap_auth_mechanisms() {
+    fn test_imap_auth_mechanisms() {
         let ImapTest {
             _logger,
             _temp_dir,
@@ -2700,7 +2681,10 @@ hello world 3.
     }
 
     /// Test that TLS works
-    pub(crate) fn run_imap_tls() {
+    #[test_fork::fork]
+    #[test]
+    #[ignore = "sets up a local server on a random port"]
+    fn test_imap_tls() {
         use native_tls::{Identity, TlsAcceptor};
 
         // Generated with `openssl req -x509 -newkey rsa:4096 -keyout private.key -out

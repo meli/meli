@@ -20,8 +20,6 @@
 //
 // SPDX-License-Identifier: EUPL-1.2 OR GPL-3.0-or-later
 
-use rusty_fork::rusty_fork_test;
-
 use super::*;
 
 #[test]
@@ -63,7 +61,7 @@ fn test_version_migrations_returns_correct_migration() {
     );
 }
 
-rusty_fork_test! {
+#[test_fork::fork]
 #[test]
 fn test_version_migrations_ignores_newer_version() {
     const MAX: VersionIdentifier = VersionIdentifier {
@@ -92,8 +90,9 @@ fn test_version_migrations_ignores_newer_version() {
     std::fs::write(&version_file, MAX.as_str()).unwrap();
     let config_path = tempdir.path().join("meli.toml");
     std::env::set_var("MELI_CONFIG", config_path.as_path());
-    std::fs::write(&config_path,
-br#"
+    std::fs::write(
+        &config_path,
+        br#"
 [accounts.imap]
 root_mailbox = "INBOX"
 format = "imap"
@@ -102,18 +101,29 @@ identity="username@example.com"
 server_username = "null"
 server_hostname = "example.com"
 server_password = { command = "false" }
-"#).unwrap();
+"#,
+    )
+    .unwrap();
 
     {
         let mut stdout = vec![];
         let mut stdin = &b"y\n"[..];
         let mut stdin_buf_reader = std::io::BufReader::new(&mut stdin);
         version_setup(&config_path, &mut stdout, &mut stdin_buf_reader).unwrap();
-        let expected_output = format!("This version of meli, {latest}, appears to be older than the previously used one stored in the file {version_file}: {max_version}.\nCertain configuration options might not be compatible with this version, refer to release changelogs if you need to troubleshoot configuration options problems.\nUpdate .version file to make this warning go away? (CAUTION: current configuration and stored data might not be compatible with this version!!) [y/N] ", latest = LATEST.as_str(), version_file = version_file.display(), max_version = MAX.as_str());
+        let expected_output = format!(
+            "This version of meli, {latest}, appears to be older than the previously used one \
+             stored in the file {version_file}: {max_version}.\nCertain configuration options \
+             might not be compatible with this version, refer to release changelogs if you need \
+             to troubleshoot configuration options problems.\nUpdate .version file to make this \
+             warning go away? (CAUTION: current configuration and stored data might not be \
+             compatible with this version!!) [y/N] ",
+            latest = LATEST.as_str(),
+            version_file = version_file.display(),
+            max_version = MAX.as_str()
+        );
         assert_eq!(String::from_utf8_lossy(&stdout).as_ref(), &expected_output);
         assert_eq!(stdin_buf_reader.buffer(), b"");
-        let updated_version =
-            std::fs::read_to_string(&version_file).unwrap();
+        let updated_version = std::fs::read_to_string(&version_file).unwrap();
         assert_eq!(updated_version.trim(), LATEST.as_str());
     }
     {
@@ -133,12 +143,20 @@ server_password = { command = "false" }
         let mut stdin = &b"n\n"[..];
         let mut stdin_buf_reader = std::io::BufReader::new(&mut stdin);
         version_setup(&config_path, &mut stdout, &mut stdin_buf_reader).unwrap();
-        let expected_output = format!("This version of meli, {latest}, appears to be older than the previously used one stored in the file {version_file}: {max_version}.\nCertain configuration options might not be compatible with this version, refer to release changelogs if you need to troubleshoot configuration options problems.\nUpdate .version file to make this warning go away? (CAUTION: current configuration and stored data might not be compatible with this version!!) [y/N] ", latest = LATEST.as_str(), version_file = version_file.display(), max_version = MAX.as_str());
+        let expected_output = format!(
+            "This version of meli, {latest}, appears to be older than the previously used one \
+             stored in the file {version_file}: {max_version}.\nCertain configuration options \
+             might not be compatible with this version, refer to release changelogs if you need \
+             to troubleshoot configuration options problems.\nUpdate .version file to make this \
+             warning go away? (CAUTION: current configuration and stored data might not be \
+             compatible with this version!!) [y/N] ",
+            latest = LATEST.as_str(),
+            version_file = version_file.display(),
+            max_version = MAX.as_str()
+        );
         assert_eq!(String::from_utf8_lossy(&stdout).as_ref(), &expected_output);
         assert_eq!(stdin_buf_reader.buffer(), b"");
-        let stored_version =
-            std::fs::read_to_string(&version_file).unwrap();
+        let stored_version = std::fs::read_to_string(&version_file).unwrap();
         assert_eq!(stored_version.trim(), MAX.as_str());
     }
-}
 }
