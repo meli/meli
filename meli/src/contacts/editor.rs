@@ -824,10 +824,10 @@ impl Component for ContactEditor {
                         None => {}
                         Some(FormButtonAction::Accept) if self.offline => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: None,
+                                title: "Could not save contact".into(),
+                                body: Some("Address book is offline".into()),
                                 source: None,
-                                body: "Address book is offline".into(),
-                                kind: Some(NotificationType::Info),
+                                kind: NotificationType::Info,
                             });
                         }
                         Some(FormButtonAction::Accept) => {
@@ -880,10 +880,10 @@ impl Component for ContactEditor {
                                 Err(err) => {
                                     self.mode = ViewMode::Edit { create };
                                     context.replies.push_back(UIEvent::Notification {
-                                        title: None,
-                                        source: None,
-                                        body: err.to_string().into(),
-                                        kind: Some(NotificationType::Error(err.kind)),
+                                        title: "Could not save contact".into(),
+                                        body: None,
+                                        kind: NotificationType::Error(err.kind),
+                                        source: Some(err),
                                     });
                                     self.initialized = false;
                                     self.set_dirty(true);
@@ -958,24 +958,26 @@ impl Component for ContactEditor {
                             Err(err) | Ok(Some(Err(err))) => {
                                 self.mode = ViewMode::Edit { create };
                                 context.replies.push_back(UIEvent::Notification {
-                                    title: None,
-                                    source: None,
-                                    body: err.to_string().into(),
-                                    kind: Some(NotificationType::Error(err.kind)),
+                                    title: "Could not save contact".into(),
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
                                 });
                                 self.set_dirty(true);
                             }
                             Ok(None) | Ok(Some(Ok(()))) => {
                                 self.mode = ViewMode::Edit { create };
                                 context.replies.push_back(UIEvent::Notification {
-                                    title: Some("Contact saved.".into()),
+                                    title: "Contact saved".into(),
                                     source: None,
-                                    body: format!(
-                                        "Card was {}.",
-                                        if create { "created" } else { "saved" }
-                                    )
-                                    .into(),
-                                    kind: Some(NotificationType::Info),
+                                    body: Some(
+                                        format!(
+                                            "Contact was {}",
+                                            if create { "created" } else { "saved" }
+                                        )
+                                        .into(),
+                                    ),
+                                    kind: NotificationType::Info,
                                 });
                                 self.unrealize(context);
                             }

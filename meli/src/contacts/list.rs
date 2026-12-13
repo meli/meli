@@ -641,10 +641,10 @@ impl Component for AddressBookList {
                         };
                         if let Err(err) = account.delete_card(backend_id, card) {
                             context.replies.push_back(UIEvent::Notification {
-                                title: None,
+                                title: "Could not request contact deletion".into(),
+                                body: None,
+                                kind: NotificationType::Error(ErrorKind::None),
                                 source: Some(err),
-                                body: "Could not request contact deletion".into(),
-                                kind: Some(NotificationType::Error(ErrorKind::None)),
                             });
                         }
                     }

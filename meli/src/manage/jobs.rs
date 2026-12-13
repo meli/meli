@@ -489,10 +489,10 @@ impl Component for JobManager {
                     4 => Column::_4,
                     other => {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some(format!("Invalid column index `{other}`").into()),
+                            title: format!("Invalid column index `{other}`").into(),
+                            body: Some(format!("There are {} columns", Self::HEADERS.len()).into()),
+                            kind: Default::default(),
                             source: None,
-                            body: format!("There are {} columns.", Self::HEADERS.len()).into(),
-                            kind: None,
                         });
 
                         return true;

@@ -96,51 +96,52 @@ mod system {
                     return false;
                 }
 
-                let body: Cow<str> = if let Some(source) = source {
-                    Cow::Owned(format!("{body} ({source})"))
-                } else {
-                    Cow::Borrowed(body)
+                let body: Cow<str> = match (body, source) {
+                    (Some(body), Some(source)) => Cow::Owned(format!("{body} ({source})")),
+                    (None, Some(source)) => Cow::Owned(source.to_string()),
+                    (Some(body), None) => Cow::Borrowed(body),
+                    (None, None) => Cow::Borrowed(""),
                 };
                 let body = escape_str(&body);
 
                 let mut notification = notify_rust::Notification::new();
                 notification
                     .appname("meli")
-                    .summary(title.as_ref().map(<_>::as_ref).unwrap_or("meli"))
+                    .summary(title.as_ref())
                     .body(&body);
                 match *kind {
-                    Some(NotificationType::NewMail) => {
+                    NotificationType::NewMail => {
                         #[cfg(all(unix, not(target_os = "macos")))]
                         notification.hint(notify_rust::Hint::Category("email".to_owned()));
                         notification.icon("mail-message-new");
                         notification.sound_name("message-new-email");
                     }
-                    Some(NotificationType::SentMail) => {
+                    NotificationType::SentMail => {
                         #[cfg(all(unix, not(target_os = "macos")))]
                         notification.hint(notify_rust::Hint::Category("email".to_owned()));
                         notification.icon("mail-send");
                         notification.sound_name("message-sent-email");
                     }
-                    Some(NotificationType::Saved) => {
+                    NotificationType::Saved => {
                         notification.icon("document-save");
                     }
-                    Some(NotificationType::Info) => {
+                    NotificationType::Info => {
                         notification.icon("dialog-information");
                     }
-                    Some(NotificationType::Error(ErrorKind::Authentication)) => {
+                    NotificationType::Error(ErrorKind::Authentication) => {
                         notification.icon("dialog-password");
                     }
-                    Some(NotificationType::Error(ErrorKind::Bug)) => {
+                    NotificationType::Error(ErrorKind::Bug) => {
                         notification.icon("face-embarrassed");
                     }
-                    Some(NotificationType::Error(ErrorKind::None))
-                    | Some(NotificationType::Error(ErrorKind::External)) => {
+                    NotificationType::Error(ErrorKind::None)
+                    | NotificationType::Error(ErrorKind::External) => {
                         notification.icon("dialog-error");
                     }
-                    Some(NotificationType::Error(ErrorKind::Network(_))) => {
+                    NotificationType::Error(ErrorKind::Network(_)) => {
                         notification.icon("network-error");
                     }
-                    Some(NotificationType::Error(ErrorKind::TimedOut)) => {
+                    NotificationType::Error(ErrorKind::TimedOut) => {
                         notification.icon("network-offline");
                     }
                     _ => {}
@@ -257,17 +258,17 @@ impl NotificationRouter {
     fn show_notification(
         &self,
         context: &mut Context,
-        title: Option<&str>,
+        title: &str,
         body: &str,
-        kind: Option<&NotificationType>,
+        kind: &NotificationType,
     ) -> Result<()> {
-        if matches!(kind, Some(NotificationType::NewMail)) {
+        if matches!(kind, NotificationType::NewMail) {
             if let Some(ref path) = context.settings.notifications.xbiff_file_path {
                 Self::update_xbiff(path).chain_err_details(|| "Could not update xbiff file")?;
             }
         }
 
-        let script = if matches!(kind, Some(NotificationType::NewMail))
+        let script = if matches!(kind, NotificationType::NewMail)
             && context.settings.notifications.new_mail_script.is_some()
         {
             context.settings.notifications.new_mail_script.as_ref()
@@ -277,8 +278,8 @@ impl NotificationRouter {
 
         if let Some(ref bin) = script {
             let child = Command::new(bin)
-                .arg(kind.map(|k| k.to_string()).unwrap_or_default())
-                .arg(title.as_ref().map(<_>::as_ref).unwrap_or("meli"))
+                .arg(kind.to_string())
+                .arg(title)
                 .arg(body)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -291,14 +292,7 @@ impl NotificationRouter {
                 .or_default()
                 .push(ForkedProcess::Generic {
                     id: melib::identify!(NotificationRouter).into(),
-                    command: Some(
-                        format!(
-                            "{bin} {kind} {title} {body}",
-                            kind = kind.map(|k| k.to_string()).unwrap_or_default(),
-                            title = title.as_ref().map(<_>::as_ref).unwrap_or("meli"),
-                        )
-                        .into(),
-                    ),
+                    command: Some(format!("{bin} {kind} {title} {body}").into()),
                     child,
                 });
         }
@@ -326,13 +320,14 @@ impl Component for NotificationRouter {
         } = event
         {
             if context.settings.notifications.enable.system_enabled() {
-                let body: Cow<str> = if let Some(source) = source {
-                    Cow::Owned(format!("{body} ({source})"))
-                } else {
-                    Cow::Borrowed(body)
+                let body: Cow<str> = match (body, source) {
+                    (Some(body), Some(source)) => Cow::Owned(format!("{body} ({source})")),
+                    (None, Some(source)) => Cow::Owned(source.to_string()),
+                    (Some(body), None) => Cow::Borrowed(body),
+                    (None, None) => Cow::Borrowed(""),
                 };
                 if let Err(err) =
-                    self.show_notification(context, title.as_deref(), body.as_ref(), kind.as_ref())
+                    self.show_notification(context, title.as_ref(), body.as_ref(), kind)
                 {
                     log::error!("{err}");
                 }
@@ -631,15 +626,15 @@ impl Component for DisplayMessageBox {
                 kind: _,
             } => {
                 if context.settings.notifications.enable.ui_enabled() {
-                    let body: Cow<str> = if let Some(source) = source {
-                        Cow::Owned(format!("{body} ({source})"))
-                    } else {
-                        Cow::Borrowed(body)
+                    let body: Cow<str> = match (body, source) {
+                        (Some(body), Some(source)) => Cow::Owned(format!("{body} ({source})")),
+                        (None, Some(source)) => Cow::Owned(source.to_string()),
+                        (Some(body), None) => Cow::Borrowed(body),
+                        (None, None) => Cow::Borrowed(""),
                     };
                     let msg = format!(
                         "{title}{sep}{body}",
-                        sep = if title.is_some() { "\n" } else { "" },
-                        title = title.as_deref().unwrap_or_default(),
+                        sep = if body.is_empty() { "" } else { "\n" }
                     );
                     if self.try_push(msg, datetime::now()) {
                         self.arm(context);

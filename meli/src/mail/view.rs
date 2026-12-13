@@ -168,10 +168,10 @@ impl MailView {
                     }
                     Err(err) => {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not get message".into()),
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: "Could not get message".into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         });
                     }
                 }
@@ -266,10 +266,10 @@ impl MailView {
         let account = &context.accounts[&coordinates.0];
         let Some(envelope) = account.collection.get_env(coordinates.2) else {
             context.replies.push_back(UIEvent::Notification {
-                title: None,
+                title: "Email not found".into(),
+                body: None,
                 source: None,
-                body: "Email not found".into(),
-                kind: None,
+                kind: NotificationType::default(),
             });
             return;
         };
@@ -365,10 +365,10 @@ impl Component for MailView {
                     ) {
                         if !matches!(err.kind, ErrorKind::NotImplemented) {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some("Could not set message as seen".into()),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                title: "Could not set message as seen".into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             });
                         }
                     }
@@ -379,10 +379,10 @@ impl Component for MailView {
             grid.clear_area(area, self.theme_default);
             context.dirty_areas.push_back(area);
             context.replies.push_back(UIEvent::Notification {
-                title: Some("Failed to open e-mail".into()),
-                source: None,
-                body: err.to_string().into(),
-                kind: Some(NotificationType::Error(err.kind)),
+                title: "Failed to open e-mail".into(),
+                body: None,
+                kind: NotificationType::Error(err.kind),
+                source: Some(err.clone()),
             });
             log::error!("Failed to open envelope: {err}");
             if err.is_recoverable() {
@@ -458,10 +458,10 @@ impl Component for MailView {
                         Ok(_) => {}
                         Err(err) => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: None,
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                title: "Could not select contacts".into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             });
                         }
                     }
@@ -644,23 +644,23 @@ impl Component for MailView {
                                             ));
                                         }
                                         Err(err) => {
-                                            let err_string = format!(
-                                                "Failed to open envelope {:?}: {}",
-                                                context.accounts[&account_hash]
-                                                    .collection
-                                                    .envelopes
-                                                    .read()
-                                                    .unwrap()
-                                                    .get(&env_hash)
-                                                    .map(|env| env.message_id()),
-                                                err
-                                            );
-                                            log::error!("{err_string}");
                                             context.replies.push_back(UIEvent::Notification {
-                                                title: Some("Failed to open e-mail".into()),
-                                                source: None,
-                                                body: err_string.into(),
-                                                kind: Some(NotificationType::Error(err.kind)),
+                                                title: "Failed to open e-mail".into(),
+                                                body: Some(
+                                                    format!(
+                                                        "Failed to open envelope {:?}",
+                                                        context.accounts[&account_hash]
+                                                            .collection
+                                                            .envelopes
+                                                            .read()
+                                                            .unwrap()
+                                                            .get(&env_hash)
+                                                            .map(|env| env.message_id())
+                                                    )
+                                                    .into(),
+                                                ),
+                                                kind: NotificationType::Error(err.kind),
+                                                source: Some(err),
                                             });
                                         }
                                     }

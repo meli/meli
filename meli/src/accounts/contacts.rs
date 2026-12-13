@@ -130,15 +130,13 @@ impl Account {
                     if !matches!(err.kind, ErrorKind::NotImplemented) {
                         self.main_loop_handler
                             .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                                title: Some(
-                                    format!(
-                                        "{}: Could not request mail backend's contact backend",
-                                        self.name
-                                    )
-                                    .into(),
-                                ),
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                title: format!(
+                                    "{}: Could not request mail backend's contact backend",
+                                    self.name
+                                )
+                                .into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
                                 source: Some(err),
                             }));
                     }
@@ -222,15 +220,13 @@ impl Account {
                 if !matches!(err.kind, ErrorKind::NotImplemented) {
                     self.main_loop_handler
                         .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                            title: Some(
-                                format!(
-                                    "{}: Could not request mail backend's contact backend",
-                                    self.name
-                                )
-                                .into(),
-                            ),
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: format!(
+                                "{}: Could not request mail backend's contact backend",
+                                self.name
+                            )
+                            .into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
                             source: Some(err),
                         }));
                 }
@@ -257,11 +253,9 @@ impl Account {
                     Err(err) => {
                         self.main_loop_handler
                             .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                                title: Some(
-                                    format!("{}: Could not load contacts", self.name).into(),
-                                ),
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                title: format!("{}: Could not load contacts", self.name).into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
                                 source: Some(err),
                             }))
                     }
@@ -343,17 +337,15 @@ impl Account {
             Err(err) => {
                 self.main_loop_handler
                     .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                        title: Some(
-                            format!(
-                                "{account}: Could not load {name} {format} backend contacts",
-                                account = self.name,
-                                name = backend_id.name,
-                                format = backend_id.format,
-                            )
-                            .into(),
-                        ),
-                        body: err.to_string().into(),
-                        kind: Some(NotificationType::Error(err.kind)),
+                        title: format!(
+                            "{account}: Could not load {name} {format} backend contacts",
+                            account = self.name,
+                            name = backend_id.name,
+                            format = backend_id.format,
+                        )
+                        .into(),
+                        body: None,
+                        kind: NotificationType::Error(err.kind),
                         source: Some(err),
                     }));
             }
@@ -399,17 +391,15 @@ impl Account {
             Err(err) => {
                 self.main_loop_handler
                     .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                        title: Some(
-                            format!(
-                                "{account}: Could not load {name} {format} backend contacts",
-                                account = self.name,
-                                name = backend_id.name,
-                                format = backend_id.format
-                            )
-                            .into(),
-                        ),
-                        body: err.to_string().into(),
-                        kind: Some(NotificationType::Error(err.kind)),
+                        title: format!(
+                            "{account}: Could not load {name} {format} backend contacts",
+                            account = self.name,
+                            name = backend_id.name,
+                            format = backend_id.format
+                        )
+                        .into(),
+                        body: None,
+                        kind: NotificationType::Error(err.kind),
                         source: Some(err),
                     }));
             }
@@ -425,9 +415,9 @@ impl Account {
                         .set_job_success(job_id, false);
                     self.main_loop_handler
                         .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                            title: None,
-                            body: format!("{}: {job} failed", self.name).into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: format!("{}: {job} failed", self.name).into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
                             source: Some(err),
                         }));
                     return;
@@ -452,23 +442,20 @@ impl Account {
                         .job_executor
                         .set_job_success(job_id, false);
                     if !matches!(err.kind, ErrorKind::NotSupported | ErrorKind::NotFound) {
-                        self.main_loop_handler.send(ThreadEvent::UIEvent(
-                                UIEvent::Notification {
-                                    title: Some(
-                                               format!(
-                                                   "{account}: {name} {format} contact initialization \
-                                             failed",
+                        let title = format!("{account}: {name} {format} contact initialization failed",
                                              account = self.name,
                                              name = backend_id.name,
                                              format = backend_id.format,
-                                               )
-                                               .into(),
-                                           ),
-                                           source: None,
-                                           body: err.to_string().into(),
-                                           kind: Some(NotificationType::Error(err.kind)),
+                                    ).into();
+                        self.main_loop_handler.send(
+                            ThreadEvent::UIEvent(
+                                UIEvent::Notification {
+                                    title,
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
                                 },
-                        ));
+                            ));
                     }
                 },
                 backend => {
@@ -488,7 +475,7 @@ impl Account {
                             .set_job_success(job_id, false);
                         self.main_loop_handler
                             .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                                title: Some(
+                                title:
                                     format!(
                                         "{account}: {name} {format} contact initialization failed",
                                         account = self.name,
@@ -496,10 +483,9 @@ impl Account {
                                         format = backend_id.format,
                                     )
                                     .into(),
-                                ),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             }));
                     },
                     address_books => {
@@ -522,7 +508,7 @@ impl Account {
                             .set_job_success(job_id, false);
                         self.main_loop_handler
                             .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                                title: Some(
+                                title:
                                     format!(
                                         "{account}: {name} {format} address book {book} fetch \
                                          failed",
@@ -531,10 +517,9 @@ impl Account {
                                         format = backend_id.format,
                                     )
                                     .into(),
-                                ),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             }));
                     },
                     b => {
@@ -565,7 +550,7 @@ impl Account {
                             .set_job_success(job_id, false);
                         self.main_loop_handler
                             .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                                title: Some(
+                                title:
                                     format!(
                                         "{account}: {name} {format} contact creation failed",
                                         account = self.name,
@@ -573,10 +558,9 @@ impl Account {
                                         format = backend_id.format,
                                     )
                                     .into(),
-                                ),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             }));
                     },
                     new_card => {
@@ -607,7 +591,7 @@ impl Account {
                             .set_job_success(job_id, false);
                         self.main_loop_handler
                             .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                                title: Some(
+                                title:
                                     format!(
                                         "{account}: {name} {format} contact edit failed",
                                         account = self.name,
@@ -615,10 +599,9 @@ impl Account {
                                         format = backend_id.format,
                                     )
                                     .into(),
-                                ),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             }));
                     },
                     new_card => {
@@ -654,7 +637,7 @@ impl Account {
                             .set_job_success(job_id, false);
                         self.main_loop_handler
                             .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                                title: Some(
+                                title:
                                     format!(
                                         "{account}: {name} {format} contact deletion failed",
                                         account = self.name,
@@ -662,10 +645,9 @@ impl Account {
                                         format = backend_id.format,
                                     )
                                     .into(),
-                                ),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             }));
                     },
                     () => {

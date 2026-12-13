@@ -972,12 +972,10 @@ To: {}
             }
             Err(err) => {
                 context.replies.push_back(UIEvent::Notification {
-                    title: Some("Could not parse draft headers correctly.".into()),
-                    source: None,
-                    body:
-                        format!("{err}\nThe invalid text has been set as the body of your draft",)
-                            .into(),
-                    kind: Some(NotificationType::Error(ErrorKind::None)),
+                    title: "Could not parse draft headers correctly".into(),
+                    body: Some("The invalid text has been set as the body of your draft".into()),
+                    kind: NotificationType::Error(err.kind),
+                    source: Some(err),
                 });
                 self.has_changes = true;
             }
@@ -1085,10 +1083,10 @@ To: {}
                     }
                 }
                 Err(err) => context.replies.push_back(UIEvent::Notification {
-                    title: None,
-                    source: None,
-                    body: err.to_string().into(),
-                    kind: Some(NotificationType::Error(err.kind)),
+                    title: "Could not add signature".into(),
+                    body: None,
+                    kind: NotificationType::Error(err.kind),
+                    source: Some(err),
                 }),
             }
         }
@@ -1127,12 +1125,11 @@ To: {}
                         None => String::new().into(),
                     };
                     context.replies.push_back(UIEvent::Notification {
-                        title: Some(
-                            format!("Subprocess has exited with exit code {exit_code}",).into(),
-                        ),
+                        title: format!("Subprocess has exited with exit code {exit_code}").into(),
+
                         source: None,
-                        body,
-                        kind: Some(NotificationType::Error(ErrorKind::External)),
+                        body: Some(body),
+                        kind: NotificationType::Error(ErrorKind::External),
                     });
                 }
                 if let Some(embedded_pty) = embedded_pty {
@@ -1193,10 +1190,10 @@ To: {}
                         None => String::new().into(),
                     };
                     context.replies.push_back(UIEvent::Notification {
-                        title: Some(format!("Subprocess was killed by {signal} signal").into()),
+                        title: format!("Subprocess was killed by {signal} signal").into(),
                         source: None,
-                        body,
-                        kind: Some(NotificationType::Error(ErrorKind::External)),
+                        body: Some(body),
+                        kind: NotificationType::Error(ErrorKind::External),
                     });
                 }
                 if let Some(embedded_pty) = embedded_pty {
@@ -1208,6 +1205,7 @@ To: {}
                     .push_back(UIEvent::ChangeMode(UIMode::Normal));
             }
             Err(err) => {
+                let err = Error::from(*err);
                 let embedded_pty = self.embedded_pty.take();
                 {
                     let stderr = embedded_pty.as_ref().map(|embedded_pty| {
@@ -1223,10 +1221,10 @@ To: {}
                         "Subprocess has exited".into()
                     };
                     context.replies.push_back(UIEvent::Notification {
-                        title: Some("Embedded editor crashed.".into()),
-                        source: Some(Error::from(*err)),
-                        body,
-                        kind: Some(NotificationType::Error(ErrorKind::External)),
+                        title: "Embedded editor crashed".into(),
+                        source: Some(err),
+                        body: Some(body),
+                        kind: NotificationType::Error(ErrorKind::External),
                     });
                 }
                 if let Some(embedded_pty) = embedded_pty {
@@ -1634,10 +1632,10 @@ impl Component for Composer {
                         }
                         Err(err) => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: None,
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                title: "Could not send mail".into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             });
                             save_draft(
                                 self.draft.clone().finalise().unwrap().as_bytes(),
@@ -1668,10 +1666,10 @@ impl Component for Composer {
                             Ok(()) => {}
                             Err(err) => {
                                 context.replies.push_back(UIEvent::Notification {
-                                    title: None,
-                                    source: None,
-                                    body: err.to_string().into(),
-                                    kind: Some(NotificationType::Error(err.kind)),
+                                    title: "Could not perform action".into(),
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
                                 });
                             }
                         }
@@ -1809,10 +1807,10 @@ impl Component for Composer {
                     Err(err) | Ok(Err(err)) => {
                         self.mode = ViewMode::Edit;
                         context.replies.push_back(UIEvent::Notification {
-                            title: None,
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: "Mail submission failed".into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         });
                         self.set_dirty(true);
                     }
@@ -1910,10 +1908,10 @@ impl Component for Composer {
                         .collect::<Vec<_>>();
                     for err in errors {
                         context.replies.push_back(UIEvent::Notification {
-                            title: None,
+                            title: "Hook error".into(),
                             source: None,
-                            body: err.to_string().into(),
-                            kind: None,
+                            body: Some(err.to_string().into()),
+                            kind: NotificationType::Info,
                         });
                     }
                 }
@@ -1985,10 +1983,10 @@ impl Component for Composer {
                     }
                     Err(err) => {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not list keys.".into()),
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(ErrorKind::External)),
+                            title: "Could not list keys".into(),
+                            body: None,
+                            kind: NotificationType::Error(ErrorKind::External),
+                            source: Some(err),
                         });
                     }
                 }
@@ -2032,10 +2030,10 @@ impl Component for Composer {
                     }
                     Err(err) => {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not list keys.".into()),
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(ErrorKind::External)),
+                            title: "Could not list keys".into(),
+                            body: None,
+                            kind: NotificationType::Error(ErrorKind::External),
+                            source: Some(err),
                         });
                     }
                 }
@@ -2174,10 +2172,10 @@ impl Component for Composer {
             {
                 self.embedded_pty.as_ref().unwrap().terminate();
                 context.replies.push_back(UIEvent::Notification {
-                    title: None,
+                    title: "Subprocess was killed by SIGTERM signal".into(),
                     source: None,
-                    body: "Subprocess was killed by SIGTERM signal".into(),
-                    kind: Some(NotificationType::Info),
+                    body: None,
+                    kind: NotificationType::Info,
                 });
                 return true;
             }
@@ -2192,15 +2190,17 @@ impl Component for Composer {
                     editor_command.to_string()
                 } else {
                     match std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")) {
-                        Err(err) => {
+                        Err(_) => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some(err.to_string().into()),
+                                title: "No editor found".into(),
                                 source: None,
-                                body: "$VISUAL or $EDITOR is not set. You can change an envvar's \
-                                       value with setenv or set composing.editor_command setting \
-                                       in your configuration."
-                                    .into(),
-                                kind: Some(NotificationType::Error(ErrorKind::None)),
+                                body: Some(
+                                    "$VISUAL or $EDITOR is not set. You can change an envvar's \
+                                     value with setenv or set composing.editor_command setting in \
+                                     your configuration"
+                                        .into(),
+                                ),
+                                kind: NotificationType::Error(ErrorKind::None),
                             });
                             self.set_dirty(true);
                             return true;
@@ -2240,10 +2240,10 @@ impl Component for Composer {
                     Ok(f) => f,
                     Err(err) => {
                         context.replies.push_back(UIEvent::Notification {
-                            title: None,
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: format!("Could not create temporary file {filename}.eml").into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         });
                         self.set_dirty(true);
                         return true;
@@ -2278,10 +2278,10 @@ impl Component for Composer {
                         }
                         Err(err) => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some("Failed to create pseudoterminal".into()),
-                                source: None,
-                                kind: Some(NotificationType::Error(err.kind)),
-                                body: err.to_string().into(),
+                                title: "Failed to create pseudoterminal".into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             });
                         }
                     }
@@ -2318,10 +2318,10 @@ impl Component for Composer {
                 ComposerTabAction::AddAttachmentPipe(ref command) => {
                     if command.is_empty() {
                         context.replies.push_back(UIEvent::Notification {
-                            title: None,
+                            title: format!("Pipe command value is invalid: {command:?}").into(),
+                            body: None,
                             source: None,
-                            body: format!("pipe command value is invalid: {command}").into(),
-                            kind: Some(NotificationType::Error(ErrorKind::None)),
+                            kind: NotificationType::Error(ErrorKind::None),
                         });
                         return false;
                     }
@@ -2332,10 +2332,10 @@ impl Component for Composer {
                         Ok(f) => f,
                         Err(err) => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some("could not create temporary file".into()),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(ErrorKind::None)),
+                                title: "Could not create temporary file".into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             });
                             return true;
                         }
@@ -2379,10 +2379,10 @@ impl Component for Composer {
                         Ok(a) => a,
                         Err(err) => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some("could not add attachment".into()),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(ErrorKind::None)),
+                                title: "Could not add attachment".into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             });
                             self.set_dirty(true);
                             return true;
@@ -2402,14 +2402,16 @@ impl Component for Composer {
                         cmd.as_str()
                     } else {
                         context.replies.push_back(UIEvent::Notification {
-                            title: None,
+                            title: "Could not add attachment".into(),
                             source: None,
-                            body: "You did not specify a file picker command, and you haven't \
-                                   defined any command to launch in \
-                                   [terminal.file_picker_command] as a fallback. Try re-executing \
-                                   the command with a file picker command appended."
-                                .into(),
-                            kind: Some(NotificationType::Error(ErrorKind::None)),
+                            body: Some(
+                                "You did not specify a file picker command, and you haven't \
+                                 defined any command to launch in [terminal.file_picker_command] \
+                                 as a fallback. Try re-executing the command with a file picker \
+                                 command appended"
+                                    .into(),
+                            ),
+                            kind: NotificationType::Error(ErrorKind::None),
                         });
                         self.set_dirty(true);
                         return true;
@@ -2437,20 +2439,20 @@ impl Component for Composer {
                 ComposerTabAction::RemoveAttachment(idx) => {
                     if *idx + 1 > self.draft.attachments().len() {
                         context.replies.push_back(UIEvent::Notification {
-                            title: None,
+                            title: "Attachment with given index does not exist".into(),
+                            body: None,
                             source: None,
-                            body: "attachment with given index does not exist".into(),
-                            kind: None,
+                            kind: NotificationType::default(),
                         });
                         self.set_dirty(true);
                         return true;
                     }
                     self.draft.attachments_mut().remove(*idx);
                     context.replies.push_back(UIEvent::Notification {
-                        title: None,
+                        title: "Attachment removed".into(),
+                        body: None,
                         source: None,
-                        body: "attachment removed".into(),
-                        kind: None,
+                        kind: NotificationType::default(),
                     });
                     self.set_dirty(true);
                     return true;
@@ -2523,10 +2525,10 @@ impl Component for Composer {
                         ComposerMessage::Editor(val) => match val {
                             Err(err) => {
                                 context.replies.push_back(UIEvent::Notification {
-                                    title: Some(format!("Failed to execute editor: {err}").into()),
-                                    source: None,
-                                    body: err.to_string().into(),
-                                    kind: Some(NotificationType::Error(ErrorKind::External)),
+                                    title: "Failed to execute editor".into(),
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
                                 });
                                 self.set_dirty(true);
                             }
@@ -2538,10 +2540,10 @@ impl Component for Composer {
                         ComposerMessage::AddAttachment(val) => match val {
                             Err(err) => {
                                 context.replies.push_back(UIEvent::Notification {
-                                    title: None,
-                                    source: None,
-                                    body: format!("could not execute pipe command: {err}").into(),
-                                    kind: Some(NotificationType::Error(ErrorKind::External)),
+                                    title: "Could not execute pipe command".into(),
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
                                 });
                                 self.set_dirty(true);
                             }
@@ -2551,12 +2553,10 @@ impl Component for Composer {
                                         Ok(a) => a,
                                         Err(err) => {
                                             context.replies.push_back(UIEvent::Notification {
-                                                title: Some("could not add attachment".into()),
-                                                source: None,
-                                                body: err.to_string().into(),
-                                                kind: Some(NotificationType::Error(
-                                                    ErrorKind::None,
-                                                )),
+                                                title: "Could not add attachment".into(),
+                                                body: None,
+                                                kind: NotificationType::Error(err.kind),
+                                                source: Some(err),
                                             });
                                             self.set_dirty(true);
                                             return true;
@@ -2570,10 +2570,10 @@ impl Component for Composer {
                         ComposerMessage::FilePicker(output) => match output {
                             Err(err) => {
                                 context.replies.push_back(UIEvent::Notification {
-                                    title: Some(format!("Failed to execute command: {err}").into()),
-                                    source: None,
-                                    body: err.to_string().into(),
-                                    kind: Some(NotificationType::Error(ErrorKind::External)),
+                                    title: "Failed to execute command".into(),
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
                                 });
                                 self.set_dirty(true);
                             }
@@ -2592,18 +2592,15 @@ impl Component for Composer {
                                         }
                                         Err(err) => {
                                             context.replies.push_back(UIEvent::Notification {
-                                                title: Some(
-                                                    format!(
-                                                        "could not add attachment: {}",
-                                                        String::from_utf8_lossy(path)
-                                                    )
-                                                    .into(),
-                                                ),
-                                                source: None,
-                                                body: err.to_string().into(),
-                                                kind: Some(NotificationType::Error(
-                                                    ErrorKind::None,
-                                                )),
+                                                title: format!(
+                                                    "Could not add attachment: {}",
+                                                    String::from_utf8_lossy(path)
+                                                )
+                                                .into(),
+
+                                                body: None,
+                                                kind: NotificationType::Error(err.kind),
+                                                source: Some(err),
                                             });
                                         }
                                     };
@@ -2801,29 +2798,26 @@ pub fn save_draft(
     account_hash: AccountHash,
 ) {
     match context.accounts[&account_hash].save_special(bytes, mailbox_type, flags) {
-        Err(Error {
-            summary,
-            details,
-            kind,
-            ..
-        }) => {
+        Err(err) => {
             context.replies.push_back(UIEvent::Notification {
-                title: details,
-                source: None,
-                body: summary,
-                kind: Some(NotificationType::Error(kind)),
+                title: "Could not save mail".into(),
+                body: None,
+                kind: NotificationType::Error(err.kind),
+                source: Some(err),
             });
         }
         Ok(mailbox_hash) => {
             context.replies.push_back(UIEvent::Notification {
-                title: Some("Message saved".into()),
+                title: "Message saved".into(),
+                body: Some(
+                    format!(
+                        "Message saved in `{}`",
+                        context.accounts[&account_hash].mailbox_entries[&mailbox_hash].name
+                    )
+                    .into(),
+                ),
+                kind: NotificationType::Info,
                 source: None,
-                body: format!(
-                    "Message saved in `{}`",
-                    context.accounts[&account_hash].mailbox_entries[&mailbox_hash].name
-                )
-                .into(),
-                kind: Some(NotificationType::Info),
             });
         }
     }

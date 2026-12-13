@@ -621,24 +621,25 @@ impl Component for StatusBar {
                     Key::Ctrl('g') => {
                         absorb_preview!();
                         // Edit command bar contents in editor
-                        let editor =
-                            match std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")) {
-                                Err(err) => {
-                                    context.replies.push_back(UIEvent::Notification {
-                                        title: Some(err.to_string().into()),
-                                        source: None,
-                                        body: "$VISUAL or $EDITOR is not set. You can change an \
-                                               envvar's value without restarting meli with setenv."
+                        let editor = match std::env::var("VISUAL")
+                            .or_else(|_| std::env::var("EDITOR"))
+                        {
+                            Err(_) => {
+                                context.replies.push_back(UIEvent::Notification {
+                                    title: "Could not open editor".into(),
+                                    source: None,
+                                    body: Some(
+                                        "$VISUAL or $EDITOR is not set. You can change an \
+                                         envvar's value without restarting meli with setenv."
                                             .into(),
-                                        kind: Some(NotificationType::Error(
-                                            melib::error::ErrorKind::None,
-                                        )),
-                                    });
-                                    self.set_dirty(true);
-                                    return true;
-                                }
-                                Ok(v) => v,
-                            };
+                                    ),
+                                    kind: NotificationType::Error(melib::error::ErrorKind::None),
+                                });
+                                self.set_dirty(true);
+                                return true;
+                            }
+                            Ok(v) => v,
+                        };
                         let f = match File::create_temp_file(
                             self.ex_buffer.as_str().as_bytes(),
                             None,
@@ -649,10 +650,10 @@ impl Component for StatusBar {
                             Ok(f) => Arc::new(f),
                             Err(err) => {
                                 context.replies.push_back(UIEvent::Notification {
-                                    title: None,
-                                    source: None,
-                                    body: err.to_string().into(),
-                                    kind: Some(NotificationType::Error(err.kind)),
+                                    title: "Could not create temporary editor file".into(),
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
                                 });
                                 self.set_dirty(true);
                                 return true;

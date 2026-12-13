@@ -339,8 +339,9 @@ impl ForkedProcess {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Default, Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NotificationType {
+    #[default]
     Info,
     Error(melib::error::ErrorKind),
     NewMail,
@@ -392,10 +393,10 @@ pub enum UIEvent {
     ChangeMode(UIMode),
     Command(String),
     Notification {
-        title: Option<Cow<'static, str>>,
-        body: Cow<'static, str>,
+        title: Cow<'static, str>,
+        body: Option<Cow<'static, str>>,
         source: Option<Error>,
-        kind: Option<NotificationType>,
+        kind: NotificationType,
     },
     Action(Action),
     StatusEvent(StatusEvent),

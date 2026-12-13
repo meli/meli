@@ -9,6 +9,7 @@ use std::{
 };
 
 use meli::{
+    melib::error::ErrorKind,
     terminal::{embedded::*, *},
     *,
 };
@@ -198,7 +199,7 @@ impl Component for EmbeddedContainer {
                         title: Some("Failed to create pseudoterminal".into()),
                         body: err.to_string().into(),
                         source: Some(err),
-                        kind: Some(NotificationType::Error(melib::error::ErrorKind::External)),
+                        kind: NotificationType::Error(ErrorKind::External),
                     });
                 }
             }
@@ -242,9 +243,7 @@ impl Component for EmbeddedContainer {
                                             "Subprocess has exited with exit code {exit_code}",
                                         )
                                         .into(),
-                                        kind: Some(NotificationType::Error(
-                                            melib::error::ErrorKind::External,
-                                        )),
+                                        kind: NotificationType::Error(ErrorKind::External),
                                     });
                                 }
                                 self.set_dirty(true);
@@ -297,9 +296,7 @@ impl Component for EmbeddedContainer {
                                     source: None,
                                     body: format!("Subprocess was killed by {signal} signal")
                                         .into(),
-                                    kind: Some(NotificationType::Error(
-                                        melib::error::ErrorKind::External,
-                                    )),
+                                    kind: NotificationType::Error(ErrorKind::External),
                                 });
                                 self.embedded_pty = None;
                                 context
@@ -311,9 +308,7 @@ impl Component for EmbeddedContainer {
                                     title: Some("Embedded editor crashed.".into()),
                                     source: None,
                                     body: format!("Subprocess has exited with reason {err}").into(),
-                                    kind: Some(NotificationType::Error(
-                                        melib::error::ErrorKind::External,
-                                    )),
+                                    kind: NotificationType::Error(ErrorKind::External),
                                 });
                                 drop(embedded_pty_guard);
                                 self.embedded_pty = None;
@@ -366,7 +361,7 @@ impl Component for EmbeddedContainer {
                     title: None,
                     source: None,
                     body: "Subprocess was killed by SIGTERM signal".into(),
-                    kind: Some(NotificationType::Error(melib::error::ErrorKind::External)),
+                    kind: NotificationType::Error(ErrorKind::External),
                 });
                 context
                     .replies

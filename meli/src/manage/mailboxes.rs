@@ -546,10 +546,10 @@ impl Component for AccountMailboxManager {
                                         ))
                                     {
                                         context.replies.push_back(UIEvent::Notification {
-                                            title: None,
-                                            source: None,
-                                            body: err.to_string().into(),
-                                            kind: Some(NotificationType::Error(err.kind)),
+                                            title: "Could not subscribe".into(),
+                                            body: None,
+                                            kind: NotificationType::Error(err.kind),
+                                            source: Some(err),
                                         });
                                     }
                                 }
@@ -563,10 +563,10 @@ impl Component for AccountMailboxManager {
                                         ))
                                     {
                                         context.replies.push_back(UIEvent::Notification {
-                                            title: None,
-                                            source: None,
-                                            body: err.to_string().into(),
-                                            kind: Some(NotificationType::Error(err.kind)),
+                                            title: "Could not unsubscribe".into(),
+                                            body: None,
+                                            kind: NotificationType::Error(err.kind),
+                                            source: Some(err),
                                         });
                                     }
                                 }
@@ -608,10 +608,10 @@ impl Component for AccountMailboxManager {
                     3 => Column::_3,
                     other => {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some(format!("Invalid column index `{other}`").into()),
+                            title: format!("Invalid column index `{other}`").into(),
+                            body: Some(format!("There are {} columns", Self::HEADERS.len()).into()),
+                            kind: NotificationType::default(),
                             source: None,
-                            body: format!("There are {} columns.", Self::HEADERS.len()).into(),
-                            kind: None,
                         });
 
                         return true;

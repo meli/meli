@@ -30,7 +30,7 @@ use futures::future::try_join_all;
 use melib::{
     backends::{AccountHash, MailboxHash},
     email::{address::Address, EnvelopeHash},
-    error::{ErrorKind, Result, ResultIntoError as _},
+    error::{Result, ResultIntoError as _},
     thread::{ThreadHash, ThreadNodeHash},
     utils::{
         datetime::{timestamp_to_string, UnixTimestamp},
@@ -1081,14 +1081,16 @@ impl Component for ThreadView {
                 }
                 if !path.try_exists().unwrap_or(false) || !path.is_dir() {
                     context.replies.push_back(UIEvent::Notification {
-                        title: Some("Thread export".into()),
+                        title: "Thread export".into(),
+                        body: Some(
+                            format!(
+                                "Path {path} either does not exist, or is not a directory",
+                                path = path.display()
+                            )
+                            .into(),
+                        ),
+                        kind: NotificationType::Info,
                         source: None,
-                        body: format!(
-                            "Path {path} either does not exist, or is not a directory.",
-                            path = path.display()
-                        )
-                        .into(),
-                        kind: Some(NotificationType::Info),
                     });
                     return true;
                 }
@@ -1098,20 +1100,21 @@ impl Component for ThreadView {
                     match entry.mailview.state {
                         MailViewState::Init { .. } | MailViewState::LoadingBody { .. } => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some("Thread export".into()),
+                                title: "Thread export".into(),
+                                body: Some("Thread is still loading".into()),
+                                kind: NotificationType::Info,
                                 source: None,
-                                body: "Thread is still loading".into(),
-                                kind: Some(NotificationType::Info),
                             });
                             return true;
                         }
                         MailViewState::Error { .. } => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some("Thread export".into()),
+                                title: "Thread export".into(),
+                                body: Some(
+                                    "Thread messages could not be loaded because of errors".into(),
+                                ),
+                                kind: NotificationType::Info,
                                 source: None,
-                                body: "Thread messages could not be loaded because of errors"
-                                    .into(),
-                                kind: Some(NotificationType::Info),
                             });
                             return true;
                         }
@@ -1125,13 +1128,11 @@ impl Component for ThreadView {
                             if let Err(err) = save_attachment(&path, bytes) {
                                 log::error!("Failed to create file at {}: {err}", path.display());
                                 context.replies.push_back(UIEvent::Notification {
-                                    title: Some(
-                                        format!("Failed to create file at {}", path.display())
-                                            .into(),
-                                    ),
-                                    body: err.to_string().into(),
+                                    title: format!("Failed to create file at {}", path.display())
+                                        .into(),
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
                                     source: Some(err),
-                                    kind: Some(NotificationType::Error(ErrorKind::External)),
                                 });
                                 results.push(false);
                             } else {
@@ -1163,10 +1164,10 @@ impl Component for ThreadView {
                 };
 
                 context.replies.push_back(UIEvent::Notification {
-                    title: Some("Thread export".into()),
+                    title: "Thread export".into(),
+                    body: Some(body),
+                    kind: NotificationType::Info,
                     source: None,
-                    body,
-                    kind: Some(NotificationType::Info),
                 });
 
                 true
@@ -1289,23 +1290,23 @@ impl Component for ThreadView {
                         on_finish: Some(CallbackFn(Box::new(move |context: &mut Context| {
                             context.replies.push_back(match receiver.try_recv() {
                                 Err(_) | Ok(None) => UIEvent::Notification {
-                                    title: Some("Thread mbox export".into()),
-                                    source: None,
-                                    body: "Could not export thread as mbox: Job was canceled."
+                                    title: "Could not export thread as mbox: Job was canceled"
                                         .into(),
-                                    kind: Some(NotificationType::Info),
+                                    body: None,
+                                    kind: NotificationType::Info,
+                                    source: None,
                                 },
                                 Ok(Some(Err(err))) => UIEvent::Notification {
-                                    title: Some("Thread mbox export".into()),
-                                    source: None,
-                                    body: err.to_string().into(),
-                                    kind: Some(NotificationType::Error(err.kind)),
+                                    title: "Thread mbox export failed".into(),
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
                                 },
                                 Ok(Some(Ok(path))) => UIEvent::Notification {
-                                    title: Some("Thread mbox export".into()),
+                                    title: "Thread mbox export".into(),
                                     source: None,
-                                    body: format!("Wrote to file {}", path.display()).into(),
-                                    kind: Some(NotificationType::Info),
+                                    body: Some(format!("Wrote to file {}", path.display()).into()),
+                                    kind: NotificationType::Info,
                                 },
                             });
                         }))),

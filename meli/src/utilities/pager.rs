@@ -916,17 +916,17 @@ impl Component for Pager {
                         result_cb: ProcessResultFn(Box::new(move |output| {
                             if let Err(err) = output {
                                 Some(Box::new(UIEvent::Notification {
-                                    title: None,
-                                    source: None,
-                                    body: format!("{command} exited with error: {err}").into(),
-                                    kind: Some(NotificationType::Info),
+                                    title: format!("{command} exited with error").into(),
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
                                 }))
                             } else {
                                 Some(Box::new(UIEvent::Notification {
-                                    title: None,
+                                    title: format!("Pager text piped to {command}").into(),
+                                    body: None,
                                     source: None,
-                                    body: format!("Pager text piped to {command}",).into(),
-                                    kind: Some(NotificationType::Info),
+                                    kind: NotificationType::Info,
                                 }))
                             }
                         })),
@@ -947,10 +947,10 @@ impl Component for Pager {
                     .collect::<Vec<_>>();
                 if filters.is_empty() {
                     context.replies.push_back(UIEvent::Notification {
-                        title: None,
+                        title: "No filters set in [pager.named_filters]".into(),
                         source: None,
-                        body: "No filters set in [pager.named_filters].".into(),
-                        kind: Some(NotificationType::Info),
+                        body: None,
+                        kind: NotificationType::Info,
                     });
                 } else {
                     context.replies.push_back(UIEvent::GlobalUIDialog {
@@ -999,10 +999,10 @@ impl Component for Pager {
                     }
                     Err(err) | Ok(Err(err)) => {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not run filter".into()),
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: "Could not run filter".into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         });
                     }
                 }

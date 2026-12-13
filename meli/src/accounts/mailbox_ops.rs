@@ -155,9 +155,9 @@ impl Account {
                         .set_job_success(job_id, false);
                     self.main_loop_handler
                         .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                            title: None,
-                            body: format!("{}: {job} failed", self.name).into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: format!("{}: {job} failed", self.name).into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
                             source: Some(err),
                         }));
                     return;
@@ -182,10 +182,10 @@ impl Account {
                             if !err.is_recoverable() {
                                 self.main_loop_handler.send(ThreadEvent::UIEvent(
                                         UIEvent::Notification {
-                                            title: Some(self.name.to_string().into()),
+                                            title: self.name.to_string().into(),
+                                            body: None,
+                                            kind: NotificationType::Error(err.kind),
                                             source: Some(err.clone()),
-                                            body: err.to_string().into(),
-                                            kind: Some(NotificationType::Error(err.kind)),
                                         },
                                 ));
                                 self.main_loop_handler.send(ThreadEvent::UIEvent(
@@ -334,12 +334,12 @@ impl Account {
 
                     self.main_loop_handler
                         .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                            title: Some(
+                            title:
                                        format!("{}: mailbox deleted successfully", self.name).into(),
-                                   ),
+
                                    source: None,
-                                   body: "".into(),
-                                   kind: Some(NotificationType::Info),
+                                   body: None,
+                                   kind: NotificationType::Info,
                         }));
                 }}
             }
@@ -384,13 +384,13 @@ impl Account {
                 try_handle! { handle, _ => {
                     self.main_loop_handler
                         .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                            title: Some(
+                            title:
                                        format!("{}: mailbox permissions set successfully", self.name)
                                        .into(),
-                                   ),
+
                                    source: None,
-                                   body: "".into(),
-                                   kind: Some(NotificationType::Info),
+                                   body: None,
+                                   kind: NotificationType::Info,
                         }));
                 }}
             }
@@ -411,18 +411,18 @@ impl Account {
                         });
                         self.main_loop_handler
                             .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                                title: Some(
+                                title:
                                     format!(
-                                        "{}: `{}` has been {}subscribed.",
+                                        "{}: `{}` has been {}subscribed",
                                         self.name,
                                         self.mailbox_entries[mailbox_hash].name(),
                                         if *new_value { "" } else { "un" }
                                     )
                                     .into(),
-                                ),
+
                                 source: None,
-                                body: "".into(),
-                                kind: Some(NotificationType::Info),
+                                body: None,
+                                kind: NotificationType::Info,
                             }));
                     }
                 }}

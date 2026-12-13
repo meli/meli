@@ -710,9 +710,9 @@ impl Component for DictField {
                         let new_id = new_id.as_str().to_string().into();
                         if let Err(err) = self.values.rename_field_label(&previous_id, new_id) {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some("Could not rename entry".into()),
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                title: "Could not rename entry".into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
                                 source: Some(err),
                             });
                         }

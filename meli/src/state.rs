@@ -995,24 +995,26 @@ impl State {
                 }
                 if !matches!(dir.try_exists(), Ok(true)) || !dir.is_dir() {
                     self.context.replies.push_back(UIEvent::Notification {
-                        title: None,
+                        title: "Could not change directory".into(),
+                        body: Some(
+                            format!(
+                                "Directory {} does not exist or is not a directory",
+                                dir.display()
+                            )
+                            .into(),
+                        ),
+                        kind: NotificationType::Info,
                         source: None,
-                        body: format!(
-                            "Directory {} does not exist or is not a directory",
-                            dir.display()
-                        )
-                        .into(),
-                        kind: Some(NotificationType::Info),
                     });
                 } else if let Err(err) = std::env::set_current_dir(&dir)
                     .map_err(Error::from)
                     .chain_err_related_path(&dir)
                 {
                     self.context.replies.push_back(UIEvent::Notification {
-                        title: Some("Could not change directory".into()),
-                        source: None,
-                        kind: Some(NotificationType::Error(err.kind)),
-                        body: err.to_string().into(),
+                        title: "Could not change directory".into(),
+                        body: None,
+                        kind: NotificationType::Error(err.kind),
+                        source: Some(err),
                     });
                 } else {
                     self.context.current_dir = dir;
@@ -1040,18 +1042,18 @@ impl State {
                 {
                     if let Err(err) = account.mailbox_operation(op) {
                         self.context.replies.push_back(UIEvent::Notification {
-                            title: None,
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: "Could not perform action".into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         });
                     }
                 } else {
                     self.context.replies.push_back(UIEvent::Notification {
-                        title: None,
+                        title: "Could not perform action".into(),
+                        body: Some(format!("Account with name `{account_name}` not found").into()),
+                        kind: NotificationType::Info,
                         source: None,
-                        body: format!("Account with name `{account_name}` not found.").into(),
-                        kind: Some(NotificationType::Info),
                     });
                 }
             }
@@ -1066,10 +1068,10 @@ impl State {
                     a
                 } else {
                     self.context.replies.push_back(UIEvent::Notification {
-                        title: None,
+                        title: "Could not perform action".into(),
+                        body: Some(format!("Account {account_name} was not found").into()),
+                        kind: NotificationType::Error(ErrorKind::None),
                         source: None,
-                        body: format!("Account {account_name} was not found.").into(),
-                        kind: Some(NotificationType::Error(ErrorKind::None)),
                     });
                     return;
                 };
@@ -1080,13 +1082,15 @@ impl State {
                     != crate::conf::data_types::SearchBackend::Sqlite3
                 {
                     self.context.replies.push_back(UIEvent::Notification {
-                        title: None,
+                        title: "Could not perform action".into(),
+                        body: Some(
+                            format!(
+                                "Account {account_name} doesn't have an sqlite3 search backend",
+                            )
+                            .into(),
+                        ),
+                        kind: NotificationType::Error(ErrorKind::None),
                         source: None,
-                        body: format!(
-                            "Account {account_name} doesn't have an sqlite3 search backend.",
-                        )
-                        .into(),
-                        kind: Some(NotificationType::Error(ErrorKind::None)),
                     });
                     return;
                 }
@@ -1113,20 +1117,19 @@ impl State {
                     },
                 );
                 self.context.replies.push_back(UIEvent::Notification {
-                    title: None,
+                    title: "Message index rebuild started".into(),
+                    body: None,
+                    kind: NotificationType::Info,
                     source: None,
-                    body: "Message index rebuild started.".into(),
-                    kind: Some(NotificationType::Info),
                 });
             }
             #[cfg(not(feature = "sqlite3"))]
             Action::AccountAction(_, AccountAction::ReIndex) => {
                 self.context.replies.push_back(UIEvent::Notification {
-                    title: None,
+                    title: "Message index rebuild failed".into(),
+                    body: Some("meli is not built with sqlite3 support".into()),
+                    kind: NotificationType::Error(ErrorKind::None),
                     source: None,
-                    body: "Message index rebuild failed: meli is not built with sqlite3 support."
-                        .into(),
-                    kind: Some(NotificationType::Error(ErrorKind::None)),
                 });
             }
             Action::AccountAction(ref account_name, AccountAction::Refresh { ref mailbox }) => {
@@ -1139,10 +1142,10 @@ impl State {
                     a
                 } else {
                     self.context.replies.push_back(UIEvent::Notification {
-                        title: None,
+                        title: "Could not perform refresh".into(),
+                        body: Some(format!("Account {account_name} was not found").into()),
+                        kind: NotificationType::Error(ErrorKind::None),
                         source: None,
-                        body: format!("Account {account_name} was not found.").into(),
-                        kind: Some(NotificationType::Error(ErrorKind::None)),
                     });
                     return;
                 };
@@ -1166,10 +1169,10 @@ impl State {
                 };
                 if let Err(err) = result {
                     self.context.replies.push_back(UIEvent::Notification {
-                        title: Some("Could not refresh.".into()),
-                        source: None,
-                        body: err.to_string().into(),
-                        kind: Some(NotificationType::Error(err.kind)),
+                        title: "Could not refresh".into(),
+                        body: None,
+                        kind: NotificationType::Error(err.kind),
+                        source: Some(err),
                     });
                 }
             }
@@ -1194,10 +1197,10 @@ impl State {
                     ));
                 } else {
                     self.context.replies.push_back(UIEvent::Notification {
-                        title: None,
+                        title: "Could not print setting".into(),
+                        body: Some(format!("Account {account_name} was not found").into()),
+                        kind: NotificationType::Error(ErrorKind::None),
                         source: None,
-                        body: format!("Account {account_name} was not found.").into(),
-                        kind: Some(NotificationType::Error(ErrorKind::None)),
                     });
                 }
             }
@@ -1244,10 +1247,10 @@ impl State {
                     ),
                 ))))),
                 Err(err) => self.context.replies.push_back(UIEvent::Notification {
-                    title: None,
-                    body: "Encountered an error while retrieving manual page.".into(),
+                    title: "Encountered an error while retrieving manual page.".into(),
+                    body: None,
+                    kind: NotificationType::Error(ErrorKind::Bug),
                     source: Some(err),
-                    kind: Some(NotificationType::Error(ErrorKind::Bug)),
                 }),
             },
             Action::Terminal(command) => {
@@ -1264,12 +1267,14 @@ impl State {
                             Command::new(shell)
                         } else {
                             self.context.replies.push_back(UIEvent::Notification {
-                                title: None,
+                                title: "Could not launch terminal".into(),
+                                body: Some(
+                                    "$SHELL is not set. You can change an envvar's value with \
+                                     setenv"
+                                        .into(),
+                                ),
+                                kind: NotificationType::Error(melib::error::ErrorKind::None),
                                 source: None,
-                                body: "$SHELL is not set. You can change an envvar's value with \
-                                       setenv."
-                                    .into(),
-                                kind: Some(NotificationType::Error(melib::error::ErrorKind::None)),
                             });
                             return;
                         };
@@ -1296,10 +1301,10 @@ impl State {
                         .push_back(UIEvent::ConfigReload { old_settings });
                 } else {
                     self.context.replies.push_back(UIEvent::Notification {
-                        title: None,
+                        title: "Could not set theme".into(),
+                        body: Some(format!("{themename} is not a valid theme name").into()),
+                        kind: NotificationType::Error(melib::error::ErrorKind::None),
                         source: None,
-                        body: format!("{themename} is not a valid theme name").into(),
-                        kind: Some(NotificationType::Error(melib::error::ErrorKind::None)),
                     });
                 }
             }
@@ -1385,10 +1390,10 @@ impl State {
                                 }
                                 Err(err) => {
                                     self.context.replies.push_back(UIEvent::Notification {
-                                        title: Some("Could not load configuration".into()),
-                                        source: None,
-                                        body: err.to_string().into(),
-                                        kind: Some(NotificationType::Error(err.kind)),
+                                        title: "Could not load configuration".into(),
+                                        body: None,
+                                        kind: NotificationType::Error(err.kind),
+                                        source: Some(err),
                                     });
                                 }
                             }
@@ -1398,10 +1403,10 @@ impl State {
                     }
                     Err(err) => {
                         self.context.replies.push_back(UIEvent::Notification {
-                            title: Some(format!("Invalid command `{cmd}`").into()),
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(ErrorKind::ValueError)),
+                            title: format!("Invalid command `{cmd}`").into(),
+                            body: None,
+                            kind: NotificationType::Error(ErrorKind::ValueError),
+                            source: Some(err.into()),
                         });
                     }
                 }
@@ -1761,15 +1766,17 @@ impl State {
                 if let Err(err) = ws {
                     if event.is_none() {
                         self.context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not wait on child process".into()),
-                            source: None,
-                            body: format!(
-                                "{id} pid {pid}: {err}",
-                                id = child.id(),
-                                pid = child.pid()
-                            )
-                            .into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: "Could not wait on child process".into(),
+                            body: Some(
+                                format!(
+                                    "{id} pid {pid}: {err}",
+                                    id = child.id(),
+                                    pid = child.pid()
+                                )
+                                .into(),
+                            ),
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         });
                     }
                 }

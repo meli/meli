@@ -223,16 +223,14 @@ impl Account {
             let db_path = match crate::sqlite3::AccountCache::db_path(&name) {
                 Err(err) => {
                     main_loop_handler.send(ThreadEvent::UIEvent(UIEvent::Notification {
-                        title: Some(
-                            format!(
-                                "Error with setting up an sqlite3 search database for account \
-                                 `{name}`"
-                            )
-                            .into(),
-                        ),
-                        source: None,
-                        body: err.to_string().into(),
-                        kind: Some(NotificationType::Error(err.kind)),
+                        title: format!(
+                            "Error with setting up an sqlite3 search database for account `{name}`"
+                        )
+                        .into(),
+
+                        body: None,
+                        kind: NotificationType::Error(err.kind),
+                        source: Some(err),
                     }));
                     None
                 }
@@ -392,16 +390,19 @@ impl Account {
             );
             self.main_loop_handler
                 .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                    title: None,
+                    title: "Invalid mailbox configuration".into(),
                     source: None,
-                    body: format!(
-                        "Account `{name}` mailboxes `{mailbox_conf_hash_set:?}` configured but \
-                         not present in account's mailboxes. Are they misspelled? Account \
-                         `{name}` has the following mailboxes: [{mailbox_comma_sep_list_string}]",
-                        name = self.name,
-                    )
-                    .into(),
-                    kind: None,
+                    body: Some(
+                        format!(
+                            "Account `{name}` mailboxes `{mailbox_conf_hash_set:?}` configured \
+                             but not present in account's mailboxes. Are they misspelled? Account \
+                             `{name}` has the following mailboxes: \
+                             [{mailbox_comma_sep_list_string}]",
+                            name = self.name,
+                        )
+                        .into(),
+                    ),
+                    kind: NotificationType::default(),
                 }));
         }
 
@@ -632,15 +633,17 @@ impl Account {
                 }
                 self.main_loop_handler
                     .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                        title: Some(subject.into()),
-                        body: format!(
-                            "{from}\n{} | {}",
-                            self.name,
-                            self.mailbox_entries[&mailbox_hash].name()
-                        )
-                        .into(),
+                        title: subject.into(),
+                        body: Some(
+                            format!(
+                                "{from}\n{} | {}",
+                                self.name,
+                                self.mailbox_entries[&mailbox_hash].name()
+                            )
+                            .into(),
+                        ),
                         source: None,
-                        kind: Some(NotificationType::NewMail),
+                        kind: NotificationType::NewMail,
                     }));
 
                 ui_events.push(mbox_update_event);
@@ -693,9 +696,9 @@ impl Account {
                 }
                 self.watch(None);
                 ui_events.push(UIEvent::Notification {
-                    title: Some("Account watch failed".into()),
-                    body: err.to_string().into(),
-                    kind: Some(NotificationType::Error(err.kind)),
+                    title: "Account watch failed".into(),
+                    body: None,
+                    kind: NotificationType::Error(err.kind),
                     source: Some(err),
                 });
             }
@@ -813,13 +816,11 @@ impl Account {
                 Err(err) => {
                     self.main_loop_handler
                         .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                            title: Some(
-                                format!("Account `{}` watch action returned error", self.name)
-                                    .into(),
-                            ),
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: format!("Account `{}` watch action returned error", self.name)
+                                .into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         }));
                 }
             }
@@ -1384,9 +1385,9 @@ impl Account {
                             .set_job_success(job_id, false);
                         self.main_loop_handler
                             .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                                title: None,
-                                body: format!("{}: {job} failed", self.name).into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                title: format!("{}: {job} failed", self.name).into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
                                 source: Some(err),
                             }));
                         return true;
@@ -1418,9 +1419,9 @@ impl Account {
                                 .set_job_success(job_id, false);
                             self.main_loop_handler.send(ThreadEvent::UIEvent(
                                 UIEvent::Notification {
-                                    title: None,
-                                    body: format!("{}: {job} failed", self.name).into(),
-                                    kind: Some(NotificationType::Error(err.kind)),
+                                    title: format!("{}: {job} failed", self.name).into(),
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
                                     source: Some(err),
                                 },
                             ));
@@ -1460,12 +1461,10 @@ impl Account {
                                 .set_job_success(job_id, false);
                             self.main_loop_handler.send(ThreadEvent::UIEvent(
                                 UIEvent::Notification {
-                                    title: Some(
-                                        format!("{}: could not fetch mailbox", self.name).into(),
-                                    ),
-                                    source: None,
-                                    body: err.to_string().into(),
-                                    kind: Some(NotificationType::Error(err.kind)),
+                                    title: format!("{}: could not fetch mailbox", self.name).into(),
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err.clone()),
                                 },
                             ));
                             self.mailbox_entries
@@ -1624,12 +1623,12 @@ impl Account {
                                 .set_job_success(job_id, false);
                             self.main_loop_handler.send(ThreadEvent::UIEvent(
                                 UIEvent::Notification {
-                                    title: Some(
+                                    title:
                                         format!("{}: could not set flag", self.name).into(),
-                                    ),
-                                    source: None,
-                                    body: err.to_string().into(),
-                                    kind: Some(NotificationType::Error(err.kind)),
+
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
                                 },
                             ));
                         },
@@ -1705,19 +1704,15 @@ impl Account {
                                         file.path().display()
                                     );
                                     self.main_loop_handler.send(ThreadEvent::UIEvent(
-                                            UIEvent::Notification {
-                                                title: Some(
-                                                           format!("{}: could not save message", self.name).into(),
-                                                       ),
-                                                       source: None,
-                                                       body: format!(
-                                                           "Message was stored in {} so that you can restore it \
-                                             manually.",
-                                             file.path().display()
-                                                       )
-                                                           .into(),
-                                                           kind: Some(NotificationType::Info),
-                                            },
+                                        UIEvent::Notification {
+                                            title: format!("{}: could not save message", self.name).into(),
+                                            body: Some(format!(
+                                                    "Message was stored in {} so that you can restore it manually",
+                                                    file.path().display()
+                                            ).into()),
+                                            kind: NotificationType::Error(err.kind),
+                                            source: Some(err),
+                                        },
                                     ));
                                 }
                                 Err(err) => log::error!("Could not save message: {err}"),
@@ -1736,10 +1731,10 @@ impl Account {
                                 .set_job_success(job_id, false);
                             self.main_loop_handler
                                 .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                                    title: Some("Could not send message".into()),
-                                    source: None,
-                                    body: err.to_string().into(),
-                                    kind: Some(NotificationType::Error(err.kind)),
+                                    title: "Could not send message".into(),
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
                                 }));
                         },
                         () => {}
@@ -1754,12 +1749,11 @@ impl Account {
                             .set_job_success(job_id, false);
                         self.main_loop_handler
                             .send(ThreadEvent::UIEvent(UIEvent::Notification {
-                                title: Some(
+                                title:
                                     format!("{}: could not delete message", self.name).into(),
-                                ),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
                             }));
                         },
                         () => {}
@@ -1806,13 +1800,14 @@ impl Account {
                                         // [ref:TODO]: relaunch watch job with ratelimit for failure
                                         self.main_loop_handler.send(ThreadEvent::UIEvent(
                                             UIEvent::Notification {
-                                                title: Some(
-                                                    format!("{}: watch thread failed", self.name)
-                                                        .into(),
-                                                ),
-                                                source: None,
-                                                body: err.to_string().into(),
-                                                kind: Some(NotificationType::Error(err.kind)),
+                                                title: format!(
+                                                    "{}: watch thread failed",
+                                                    self.name
+                                                )
+                                                .into(),
+                                                body: None,
+                                                kind: NotificationType::Error(err.kind),
+                                                source: Some(err),
                                             },
                                         ));
                                     }
@@ -1840,10 +1835,10 @@ impl Account {
                                 .set_job_success(job_id, false);
                             self.main_loop_handler.send(ThreadEvent::UIEvent(
                                 UIEvent::Notification {
-                                    title: Some(format!("{}: {} failed", self.name, name).into()),
-                                    source: None,
-                                    body: err.to_string().into(),
-                                    kind: Some(NotificationType::Error(err.kind)),
+                                    title: format!("{}: {name} failed", self.name).into(),
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
                                 },
                             ));
                         }
@@ -1851,12 +1846,10 @@ impl Account {
                             if log_level <= LogLevel::INFO {
                                 self.main_loop_handler.send(ThreadEvent::UIEvent(
                                     UIEvent::Notification {
-                                        title: Some(
-                                            format!("{}: {} succeeded", self.name, name).into(),
-                                        ),
+                                        title: format!("{}: {name} succeeded", self.name).into(),
+                                        body: None,
+                                        kind: NotificationType::Info,
                                         source: None,
-                                        body: "".into(),
-                                        kind: Some(NotificationType::Info),
                                     },
                                 ));
                             }

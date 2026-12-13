@@ -924,10 +924,10 @@ impl ViewFilter {
                     move |output| {
                         if let Err(err) = output {
                             Some(Box::new(UIEvent::Notification {
-                                title: None,
-                                source: None,
-                                body: format!("{command} exited with error: {err}").into(),
-                                kind: Some(NotificationType::Info),
+                                title: format!("{command} exited with error").into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             }))
                         } else {
                             None
@@ -944,10 +944,10 @@ impl ViewFilter {
         {
             if let Err(err) = self_.launch_html_open(context) {
                 context.replies.push_back(UIEvent::Notification {
-                    title: None,
-                    source: None,
-                    body: err.to_string().into(),
-                    kind: Some(NotificationType::Error(err.kind)),
+                    title: "Could not open html file".into(),
+                    body: None,
+                    kind: NotificationType::Error(err.kind),
+                    source: Some(err),
                 });
             }
             return true;

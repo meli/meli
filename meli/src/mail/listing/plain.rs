@@ -551,14 +551,13 @@ impl ListingTrait for PlainListing {
             Err(err) => {
                 self.cursor_pos.2 = 0;
                 self.new_cursor_pos.2 = 0;
-                let message =
-                    format!("Encountered an error while searching for `{search_term}`: {err}.");
-                log::error!("{}", message);
                 context.replies.push_back(UIEvent::Notification {
-                    title: Some("Could not perform search".into()),
-                    source: None,
-                    body: message.into(),
-                    kind: Some(NotificationType::Error(err.kind)),
+                    title: "Could not perform search".into(),
+                    body: Some(
+                        format!("Encountered an error while searching for `{search_term}`").into(),
+                    ),
+                    kind: NotificationType::Error(err.kind),
+                    source: Some(err),
                 });
             }
         }
@@ -1785,10 +1784,13 @@ impl Component for PlainListing {
                     }
                     Err(err) => {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not perform search".into()),
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: "Could not perform search".into(),
+                            body: Some(
+                                format!("Encountered an error while searching for `{filter_term}`")
+                                    .into(),
+                            ),
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         });
                     }
                 };
@@ -1822,10 +1824,13 @@ impl Component for PlainListing {
                     }
                     Err(err) => {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not perform search".into()),
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: "Could not perform search".into(),
+                            body: Some(
+                                format!("Encountered an error while searching for `{search_term}`")
+                                    .into(),
+                            ),
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         });
                     }
                 };
@@ -1844,10 +1849,13 @@ impl Component for PlainListing {
                     Ok(Ok(results)) => self.filter(filter_term, results, context),
                     Err(err) | Ok(Err(err)) => {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not perform search".into()),
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: "Could not perform search".into(),
+                            body: Some(
+                                format!("Encountered an error while searching for `{filter_term}`")
+                                    .into(),
+                            ),
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         });
                     }
                 }

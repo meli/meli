@@ -738,14 +738,13 @@ impl ListingTrait for ThreadListing {
             Err(err) => {
                 self.cursor_pos.2 = 0;
                 self.new_cursor_pos.2 = 0;
-                let message =
-                    format!("Encountered an error while searching for `{search_term}`: {err}.");
-                log::error!("{}", message);
                 context.replies.push_back(UIEvent::Notification {
-                    title: Some("Could not perform search".into()),
-                    source: None,
-                    body: message.into(),
-                    kind: Some(NotificationType::Error(err.kind)),
+                    title: "Could not perform search".into(),
+                    body: Some(
+                        format!("Encountered an error while searching for `{search_term}`").into(),
+                    ),
+                    kind: NotificationType::Error(err.kind),
+                    source: Some(err),
                 });
             }
         }
@@ -1720,95 +1719,109 @@ impl Component for ThreadListing {
                 }
                 return true;
             }
-            UIEvent::Action(ref action) => match action {
-                Action::Sort(field, order) if !self.unfocused() => {
-                    let new_order = (*field, *order);
-                    if new_order != self.sort {
-                        // "Keep it coming"
-                        self.sort = (*field, *order);
-                        self.refresh_mailbox(context, false);
-                        self.set_dirty(true);
+            UIEvent::Action(ref action) => {
+                match action {
+                    Action::Sort(field, order) if !self.unfocused() => {
+                        let new_order = (*field, *order);
+                        if new_order != self.sort {
+                            // "Keep it coming"
+                            self.sort = (*field, *order);
+                            self.refresh_mailbox(context, false);
+                            self.set_dirty(true);
+                        }
+                        return true;
                     }
-                    return true;
-                }
-                Action::SubSort(field, order) => {
-                    let new_order = (*field, *order);
-                    if new_order != self.subsort {
-                        // "Keep it coming"
-                        self.subsort = (*field, *order);
-                        self.refresh_mailbox(context, false);
-                        self.set_dirty(true);
+                    Action::SubSort(field, order) => {
+                        let new_order = (*field, *order);
+                        if new_order != self.subsort {
+                            // "Keep it coming"
+                            self.subsort = (*field, *order);
+                            self.refresh_mailbox(context, false);
+                            self.set_dirty(true);
+                        }
+                        return true;
                     }
-                    return true;
+                    Action::Listing(ListingAction::Search {
+                        term: ref filter_term,
+                        raw_search,
+                    }) if !self.unfocused() => {
+                        match context.accounts[&self.new_cursor_pos.0].search(
+                            filter_term,
+                            *raw_search,
+                            self.sort,
+                            self.new_cursor_pos.1,
+                        ) {
+                            Ok(job) => {
+                                let handle = context.accounts[&self.new_cursor_pos.0]
+                                    .main_loop_handler
+                                    .job_executor
+                                    .spawn(
+                                        "search".into(),
+                                        job,
+                                        context.accounts[&self.new_cursor_pos.0].is_async(),
+                                    );
+                                self.search_job = Some((filter_term.to_string(), handle));
+                            }
+                            Err(err) => {
+                                context.replies.push_back(UIEvent::Notification {
+                                    title: "Could not perform search".into(),
+                                    body: Some(
+                                        format!(
+                                            "Encountered an error while searching for \
+                                             `{filter_term}`"
+                                        )
+                                        .into(),
+                                    ),
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
+                                });
+                            }
+                        };
+                        self.set_dirty(true);
+                        return true;
+                    }
+                    Action::Listing(ListingAction::Select {
+                        term: ref search_term,
+                        raw_search,
+                    }) if !self.unfocused() => {
+                        match context.accounts[&self.cursor_pos.0].search(
+                            search_term,
+                            *raw_search,
+                            self.sort,
+                            self.cursor_pos.1,
+                        ) {
+                            Ok(job) => {
+                                let handle = context.accounts[&self.cursor_pos.0]
+                                    .main_loop_handler
+                                    .job_executor
+                                    .spawn(
+                                        "select-by-search".into(),
+                                        job,
+                                        context.accounts[&self.cursor_pos.0].is_async(),
+                                    );
+                                self.select_job = Some((search_term.to_string(), handle));
+                            }
+                            Err(err) => {
+                                context.replies.push_back(UIEvent::Notification {
+                                    title: "Could not perform search".into(),
+                                    body: Some(
+                                        format!(
+                                            "Encountered an error while searching for \
+                                             `{search_term}`"
+                                        )
+                                        .into(),
+                                    ),
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
+                                });
+                            }
+                        };
+                        self.set_dirty(true);
+                        return true;
+                    }
+                    _ => {}
                 }
-                Action::Listing(ListingAction::Search {
-                    term: ref filter_term,
-                    raw_search,
-                }) if !self.unfocused() => {
-                    match context.accounts[&self.new_cursor_pos.0].search(
-                        filter_term,
-                        *raw_search,
-                        self.sort,
-                        self.new_cursor_pos.1,
-                    ) {
-                        Ok(job) => {
-                            let handle = context.accounts[&self.new_cursor_pos.0]
-                                .main_loop_handler
-                                .job_executor
-                                .spawn(
-                                    "search".into(),
-                                    job,
-                                    context.accounts[&self.new_cursor_pos.0].is_async(),
-                                );
-                            self.search_job = Some((filter_term.to_string(), handle));
-                        }
-                        Err(err) => {
-                            context.replies.push_back(UIEvent::Notification {
-                                title: Some("Could not perform search".into()),
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
-                                source: Some(err),
-                            });
-                        }
-                    };
-                    self.set_dirty(true);
-                    return true;
-                }
-                Action::Listing(ListingAction::Select {
-                    term: ref search_term,
-                    raw_search,
-                }) if !self.unfocused() => {
-                    match context.accounts[&self.cursor_pos.0].search(
-                        search_term,
-                        *raw_search,
-                        self.sort,
-                        self.cursor_pos.1,
-                    ) {
-                        Ok(job) => {
-                            let handle = context.accounts[&self.cursor_pos.0]
-                                .main_loop_handler
-                                .job_executor
-                                .spawn(
-                                    "select-by-search".into(),
-                                    job,
-                                    context.accounts[&self.cursor_pos.0].is_async(),
-                                );
-                            self.select_job = Some((search_term.to_string(), handle));
-                        }
-                        Err(err) => {
-                            context.replies.push_back(UIEvent::Notification {
-                                title: Some("Could not perform search".into()),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
-                            });
-                        }
-                    };
-                    self.set_dirty(true);
-                    return true;
-                }
-                _ => {}
-            },
+            }
             UIEvent::StatusEvent(StatusEvent::JobFinished(ref job_id))
                 if self
                     .search_job
@@ -1821,9 +1834,12 @@ impl Component for ThreadListing {
                     Ok(Ok(results)) => self.filter(filter_term, results, context),
                     Err(err) | Ok(Err(err)) => {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not perform search".into()),
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: "Could not perform search".into(),
+                            body: Some(
+                                format!("Encountered an error while searching for `{filter_term}`")
+                                    .into(),
+                            ),
+                            kind: NotificationType::Error(err.kind),
                             source: Some(err),
                         });
                     }
@@ -1842,9 +1858,12 @@ impl Component for ThreadListing {
                     Ok(results) => self.select(&search_term, results, context),
                     Err(err) => {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not perform search selection".into()),
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: "Could not perform search selection".into(),
+                            body: Some(
+                                format!("Encountered an error while searching for `{search_term}`")
+                                    .into(),
+                            ),
+                            kind: NotificationType::Error(err.kind),
                             source: Some(err),
                         });
                     }

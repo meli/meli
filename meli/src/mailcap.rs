@@ -339,20 +339,20 @@ impl MailcapEntry<'static> {
                                 }
                                 return match MailcapEntry::run_candidates(owner, a, candidates) {
                                     Err(err) => Some(Box::new(UIEvent::Notification {
-                                        title: None,
-                                        source: None,
-                                        body: err.to_string().into(),
-                                        kind: Some(NotificationType::Error(err.kind)),
+                                        title: "Could not run mailcap entry".into(),
+                                        body: None,
+                                        kind: NotificationType::Error(err.kind),
+                                        source: Some(err),
                                     })),
                                     Ok(p) => Some(Box::new(UIEvent::ProcessRequest(Box::new(p)))),
                                 };
                             }
                             match candidate.run(owner, a) {
                                 Err(err) => Some(Box::new(UIEvent::Notification {
-                                    title: None,
-                                    source: None,
-                                    body: err.to_string().into(),
-                                    kind: Some(NotificationType::Error(err.kind)),
+                                    title: "Could not run mailcap entry".into(),
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
                                 })),
                                 Ok(p) => Some(Box::new(UIEvent::ProcessRequest(Box::new(p)))),
                             }
@@ -442,16 +442,19 @@ impl MailcapEntry<'_> {
                     Ok(child)
                 }))),
                 result_cb: ProcessResultFn(Box::new({
+                    let view_command = self.view_command.as_ref().to_owned();
                     let temporary_files = temporary_files.clone();
                     move |output| {
                         let output = match output {
                             Ok(v) => v,
                             Err(err) => {
                                 return Some(Box::new(UIEvent::Notification {
-                                    title: None,
-                                    source: None,
-                                    body: err.to_string().into(),
-                                    kind: Some(NotificationType::Error(err.kind)),
+                                    title: "Could not run mailcap entry".into(),
+                                    body: Some(
+                                        format!("entry {view_command:?} failed to run").into(),
+                                    ),
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
                                 }));
                             }
                         };

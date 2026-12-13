@@ -196,16 +196,14 @@ impl EnvelopeView {
                     cmd.stdin.as_mut().unwrap().write_all(&bytes)?;
                     Ok(String::from_utf8_lossy(&cmd.wait_with_output()?.stdout).to_string())
                 });
-            match command_obj {
+            match command_obj.map_err(Error::from) {
                 Err(err) => {
                     main_loop_handler.send(ThreadEvent::UIEvent(UIEvent::Notification {
-                        title: Some(
-                            format!("Failed to start html filter process: {filter_invocation}",)
-                                .into(),
-                        ),
-                        body: err.to_string().into(),
-                        source: Some(err.into()),
-                        kind: Some(NotificationType::Error(ErrorKind::External)),
+                        title: format!("Failed to start html filter process: {filter_invocation}")
+                            .into(),
+                        body: None,
+                        kind: NotificationType::Error(err.kind),
+                        source: Some(err),
                     }));
                     // [ref:FIXME]: add `v` configurable shortcut
                     let comment = Some(format!(
@@ -548,10 +546,10 @@ impl EnvelopeView {
             }
         }
         context.replies.push_back(UIEvent::Notification {
-            title: None,
+            title: format!("Attachment `{lidx}` not found").into(),
+            body: None,
             source: None,
-            body: format!("Attachment `{lidx}` not found.").into(),
-            kind: None,
+            kind: NotificationType::default(),
         });
         None
     }
@@ -580,18 +578,18 @@ impl EnvelopeView {
                 Err(err) => {
                     log::error!("Failed to create file at {}: {err}", path.display());
                     context.replies.push_back(UIEvent::Notification {
-                        title: Some(format!("Failed to create file at {}", path.display()).into()),
-                        body: err.to_string().into(),
+                        title: format!("Failed to create file at {}", path.display()).into(),
+                        body: None,
+                        kind: NotificationType::Error(err.kind),
                         source: Some(err),
-                        kind: Some(NotificationType::Error(ErrorKind::External)),
                     });
                 }
                 Ok(()) => {
                     context.replies.push_back(UIEvent::Notification {
-                        title: None,
+                        title: format!("Saved at {}", path.display()).into(),
+                        body: None,
                         source: None,
-                        body: format!("Saved at {}", path.display()).into(),
-                        kind: Some(NotificationType::Info),
+                        kind: NotificationType::Info,
                     });
                 }
             }
@@ -607,27 +605,27 @@ impl EnvelopeView {
                 Err(err) => {
                     log::error!("Failed to create file at {}: {err}", path.display());
                     context.replies.push_back(UIEvent::Notification {
-                        title: Some(format!("Failed to create file at {}", path.display()).into()),
-                        body: err.to_string().into(),
+                        title: format!("Failed to create file at {}", path.display()).into(),
+                        body: None,
+                        kind: NotificationType::Error(err.kind),
                         source: Some(err),
-                        kind: Some(NotificationType::Error(ErrorKind::External)),
                     });
                 }
                 Ok(()) => {
                     context.replies.push_back(UIEvent::Notification {
-                        title: None,
+                        title: format!("Saved at {}", path.display()).into(),
+                        body: None,
                         source: None,
-                        body: format!("Saved at {}", path.display()).into(),
-                        kind: Some(NotificationType::Info),
+                        kind: NotificationType::Info,
                     });
                 }
             }
         } else {
             context.replies.push_back(UIEvent::Notification {
-                title: None,
+                title: format!("Attachment `{a_i}` not found").into(),
+                body: None,
                 source: None,
-                body: format!("Attachment `{a_i}` not found.").into(),
-                kind: None,
+                kind: NotificationType::Info,
             });
         }
     }
@@ -1382,10 +1380,10 @@ impl Component for EnvelopeView {
                     match crate::mailcap::MailcapEntry::execute(self.id, attachment) {
                         Err(err) => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: None,
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                title: "Could not open mailcap entry".into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             });
                         }
                         Ok(p) => {
@@ -1414,21 +1412,20 @@ impl Component for EnvelopeView {
                     Err(err) => {
                         log::error!("Failed to create file at {}: {err}", path.display());
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some(
-                                format!("Failed to create file at {}", path.display()).into(),
-                            ),
-                            body: err.to_string().into(),
+                            title: format!("Failed to create file at {}", path.display()).into(),
+
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
                             source: Some(err),
-                            kind: Some(NotificationType::Error(ErrorKind::External)),
                         });
                         return true;
                     }
                     Ok(()) => {
                         context.replies.push_back(UIEvent::Notification {
-                            title: None,
+                            title: format!("Saved at {}", path.display()).into(),
+                            body: None,
                             source: None,
-                            body: format!("Saved at {}", path.display()).into(),
-                            kind: Some(NotificationType::Info),
+                            kind: NotificationType::Info,
                         });
                     }
                 }
@@ -1458,14 +1455,16 @@ impl Component for EnvelopeView {
                     cmd.as_str()
                 } else {
                     context.replies.push_back(UIEvent::Notification {
-                        title: None,
+                        title: "Could not save attachment".into(),
+                        body: Some(
+                            "You did not specify a file picker command, and you haven't defined \
+                             any command to launch in [terminal.file_picker_command] as a \
+                             fallback. Try re-executing the command with a file picker command \
+                             appended."
+                                .into(),
+                        ),
                         source: None,
-                        body: "You did not specify a file picker command, and you haven't defined \
-                               any command to launch in [terminal.file_picker_command] as a \
-                               fallback. Try re-executing the command with a file picker command \
-                               appended."
-                            .into(),
-                        kind: Some(NotificationType::Error(ErrorKind::None)),
+                        kind: NotificationType::Error(ErrorKind::None),
                     });
                     self.set_dirty(true);
                     return true;
@@ -1504,10 +1503,10 @@ impl Component for EnvelopeView {
                     u.decode(self.view_settings.charset.into())
                 } else {
                     context.replies.push_back(UIEvent::Notification {
-                        title: None,
+                        title: "Could not pipe attachment".into(),
                         source: None,
-                        body: format!("Attachment `{a_i}` not found.").into(),
-                        kind: None,
+                        body: Some(format!("Attachment `{a_i}` not found").into()),
+                        kind: NotificationType::default(),
                     });
                     return true;
                 };
@@ -1570,10 +1569,10 @@ impl Component for EnvelopeView {
                                 }
                                 Err(err) => {
                                     context.replies.push_back(UIEvent::Notification {
-                                        title: Some("Could not open attachment".into()),
-                                        source: None,
-                                        body: err.to_string().into(),
-                                        kind: Some(NotificationType::Error(err.kind)),
+                                        title: "Could not open attachment".into(),
+                                        body: None,
+                                        kind: NotificationType::Error(err.kind),
+                                        source: Some(err),
                                     });
                                 }
                             }
@@ -1633,10 +1632,10 @@ impl Component for EnvelopeView {
                                     }
                                     Err(err) => {
                                         context.replies.push_back(UIEvent::Notification {
-                                            title: Some("Failed to execute command".into()),
-                                            source: None,
-                                            body: err.to_string().into(),
-                                            kind: Some(NotificationType::Error(err.kind)),
+                                            title: "Failed to execute command".into(),
+                                            body: None,
+                                            kind: NotificationType::Error(err.kind),
+                                            source: Some(err),
                                         });
                                     }
                                 }
@@ -1651,9 +1650,9 @@ impl Component for EnvelopeView {
                                 self.set_dirty(true);
                             } else {
                                 context.replies.push_back(UIEvent::Notification {
-                                    title: None,
+                                    title: "Could not open attachment".into(),
                                     source: None,
-                                    body: if let Some(filename) = filename.as_ref() {
+                                    body: Some(if let Some(filename) = filename.as_ref() {
                                         format!(
                                             "Couldn't find a default application for file \
                                              {filename} (type {attachment_type})"
@@ -1665,8 +1664,8 @@ impl Component for EnvelopeView {
                                              {attachment_type}"
                                         )
                                         .into()
-                                    },
-                                    kind: None,
+                                    }),
+                                    kind: NotificationType::default(),
                                 });
                             }
                         }
@@ -1675,16 +1674,18 @@ impl Component for EnvelopeView {
                             parameters: _,
                         } => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: None,
+                                title: "Could not open attachment".into(),
                                 source: None,
-                                body: format!(
-                                    "Failed to open {}. application/octet-stream is a stream of \
-                                     bytes of unknown type. Try saving it as a file and opening \
-                                     it manually.",
-                                    name.as_ref().map(|n| n.as_str()).unwrap_or("file")
-                                )
-                                .into(),
-                                kind: None,
+                                body: Some(
+                                    format!(
+                                        "Failed to open {}. application/octet-stream is a stream \
+                                         of bytes of unknown type. Try saving it as a file and \
+                                         opening it manually.",
+                                        name.as_ref().map(|n| n.as_str()).unwrap_or("file")
+                                    )
+                                    .into(),
+                                ),
+                                kind: NotificationType::default(),
                             });
                         }
                     }
@@ -1714,10 +1715,10 @@ impl Component for EnvelopeView {
                         l
                     } else {
                         context.replies.push_back(UIEvent::Notification {
-                            title: None,
+                            title: format!("Link `{lidx}` not found").into(),
+                            body: None,
                             source: None,
-                            body: format!("Link `{lidx}` not found.").into(),
-                            kind: None,
+                            kind: NotificationType::default(),
                         });
                         return true;
                     }
@@ -1736,6 +1737,7 @@ impl Component for EnvelopeView {
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
                     .spawn()
+                    .map_err(Error::from)
                 {
                     Ok(child) => {
                         context
@@ -1750,10 +1752,10 @@ impl Component for EnvelopeView {
                     }
                     Err(err) => {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some(format!("Failed to launch {url_launcher:?}").into()),
-                            body: err.to_string().into(),
-                            source: Some(err.into()),
-                            kind: Some(NotificationType::Error(ErrorKind::External)),
+                            title: format!("Failed to launch {url_launcher:?}").into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         });
                     }
                 }
@@ -1831,12 +1833,12 @@ impl Component for EnvelopeView {
                     Some(EnvelopeViewMessage::FilePickerExit(a_i, output)) => match output {
                         Err(err) => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some(
-                                    format!("Failed to execute file picker command: {err}").into(),
-                                ),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(ErrorKind::External)),
+                                title: format!("Failed to execute file picker command: {err}")
+                                    .into(),
+
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             });
                             self.set_dirty(true);
                         }
@@ -1848,9 +1850,9 @@ impl Component for EnvelopeView {
                                 .collect::<Vec<_>>();
                             if paths.len() != 1 {
                                 context.replies.push_back(UIEvent::Notification {
-                                    title: None,
+                                    title: "Invalid file picker output".into(),
                                     source: None,
-                                    body: if paths.is_empty() {
+                                    body: Some(if paths.is_empty() {
                                         "Expected 1 path from file picker, got none".into()
                                     } else {
                                         format!(
@@ -1858,8 +1860,8 @@ impl Component for EnvelopeView {
                                             paths.len()
                                         )
                                         .into()
-                                    },
-                                    kind: Some(NotificationType::Error(ErrorKind::ValueError)),
+                                    }),
+                                    kind: NotificationType::Error(ErrorKind::ValueError),
                                 });
                             } else {
                                 let path =
@@ -1876,12 +1878,10 @@ impl Component for EnvelopeView {
                     Some(EnvelopeViewMessage::PipeAttachmentExit(output)) => {
                         if let Err(err) = output {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some(
-                                    format!("Failed to execute pipe command: {err}").into(),
-                                ),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(ErrorKind::External)),
+                                title: format!("Failed to execute pipe command: {err}").into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             });
                             self.set_dirty(true);
                         }

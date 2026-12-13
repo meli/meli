@@ -724,10 +724,10 @@ pub trait MailListingTrait: ListingTrait {
                         account.set_flags(env_hashes, mailbox_hash, vec![FlagOp::Set(Flag::SEEN)])
                     {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not set seen flag".into()),
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: "Could not set seen flag".into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         });
                     }
                 }
@@ -736,10 +736,10 @@ pub trait MailListingTrait: ListingTrait {
                         account.set_flags(env_hashes, mailbox_hash, vec![FlagOp::UnSet(Flag::SEEN)])
                     {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not unset seen flag".into()),
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: "Could not unset seen flag".into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         });
                     }
                 }
@@ -748,10 +748,10 @@ pub trait MailListingTrait: ListingTrait {
                         account.set_flags(env_hashes, mailbox_hash, vec![FlagOp::Set(*flag)])
                     {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not set flag".into()),
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: "Could not set flag".into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         });
                     }
                 }
@@ -760,10 +760,10 @@ pub trait MailListingTrait: ListingTrait {
                         account.set_flags(env_hashes, mailbox_hash, vec![FlagOp::UnSet(*flag)])
                     {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not unset flag".into()),
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: "Could not unset flag".into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         });
                     }
                 }
@@ -838,10 +838,10 @@ pub trait MailListingTrait: ListingTrait {
                         vec![FlagOp::SetTag(tag_str.into())],
                     ) {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not add tag".into()),
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: "Could not add tag".into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         });
                     }
                 }
@@ -852,10 +852,10 @@ pub trait MailListingTrait: ListingTrait {
                         vec![FlagOp::UnSetTag(tag_str.into())],
                     ) {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not remove tag".into()),
-                            source: None,
-                            body: err.to_string().into(),
-                            kind: Some(NotificationType::Error(err.kind)),
+                            title: "Could not remove tag".into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
                         });
                     }
                 }
@@ -866,12 +866,13 @@ pub trait MailListingTrait: ListingTrait {
                         account.special_use_mailbox(SpecialUsageMailbox::Trash)
                     else {
                         context.replies.push_back(UIEvent::Notification {
-                            title: Some("Could not send mail to trash".into()),
+                            title: "Could not send mail to trash".into(),
+                            body: Some(
+                                "Cannot send mail to trash because no Trash folder is configured"
+                                    .into(),
+                            ),
+                            kind: NotificationType::Info,
                             source: None,
-                            body: "Cannot send mail to trash because no Trash folder is \
-                                   configured."
-                                .into(),
-                            kind: Some(NotificationType::Info),
                         });
                         return;
                     };
@@ -884,10 +885,10 @@ pub trait MailListingTrait: ListingTrait {
                     match job {
                         Err(err) => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some("Could not send mail to trash".into()),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                title: "Could not send mail to trash".into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             });
                         }
                         Ok(fut) => {
@@ -928,10 +929,10 @@ pub trait MailListingTrait: ListingTrait {
                             match job {
                                 Err(err) => {
                                     context.replies.push_back(UIEvent::Notification {
-                                        title: Some("Could not delete mail".into()),
-                                        source: None,
-                                        body: err.to_string().into(),
-                                        kind: Some(NotificationType::Error(err.kind)),
+                                        title: "Could not delete mail".into(),
+                                        body: None,
+                                        kind: NotificationType::Error(err.kind),
+                                        source: Some(err),
                                     });
                                 }
                                 Ok(fut) => {
@@ -972,10 +973,10 @@ pub trait MailListingTrait: ListingTrait {
                     ) {
                         Err(err) => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some("Could not copy mail".into()),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                title: "Could not copy mail".into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             });
                         }
                         Ok(fut) => {
@@ -998,10 +999,10 @@ pub trait MailListingTrait: ListingTrait {
                 }
                 ListingAction::CopyToOtherAccount(ref _account_name, ref _mailbox_path) => {
                     context.replies.push_back(UIEvent::Notification {
-                        title: Some("Could not copy mail".into()),
+                        title: "Could not copy mail".into(),
+                        body: Some("Copying to another account is currently unimplemented".into()),
+                        kind: NotificationType::Error(ErrorKind::NotImplemented),
                         source: None,
-                        body: "Copying to another account is currently unimplemented".into(),
-                        kind: Some(NotificationType::Error(ErrorKind::NotImplemented)),
                     });
                 }
                 ListingAction::MoveTo(ref mailbox_path) => {
@@ -1017,10 +1018,10 @@ pub trait MailListingTrait: ListingTrait {
                     ) {
                         Err(err) => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some("Could not move mail".into()),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                title: "Could not move mail".into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             });
                         }
                         Ok(fut) => {
@@ -1147,22 +1148,24 @@ pub trait MailListingTrait: ListingTrait {
                             on_finish: Some(CallbackFn(Box::new(move |context: &mut Context| {
                                 context.replies.push_back(match receiver.try_recv() {
                                     Err(_) | Ok(None) => UIEvent::Notification {
-                                        title: Some("Could not export mbox".into()),
+                                        title: "Could not export mbox".into(),
+                                        body: Some("Job was canceled".into()),
+                                        kind: NotificationType::Info,
                                         source: None,
-                                        body: "Job was canceled.".into(),
-                                        kind: Some(NotificationType::Info),
                                     },
                                     Ok(Some(Err(err))) => UIEvent::Notification {
-                                        title: Some("Could not export mbox".into()),
-                                        source: None,
-                                        body: err.to_string().into(),
-                                        kind: Some(NotificationType::Error(err.kind)),
+                                        title: "Could not export mbox".into(),
+                                        body: None,
+                                        kind: NotificationType::Error(err.kind),
+                                        source: Some(err),
                                     },
                                     Ok(Some(Ok(path))) => UIEvent::Notification {
-                                        title: Some("Successfully exported mbox".into()),
+                                        title: "Successfully exported mbox".into(),
+                                        body: Some(
+                                            format!("Wrote to file {}", path.display()).into(),
+                                        ),
+                                        kind: NotificationType::Info,
                                         source: None,
-                                        body: format!("Wrote to file {}", path.display()).into(),
-                                        kind: Some(NotificationType::Info),
                                     },
                                 });
                             }))),
@@ -1172,10 +1175,10 @@ pub trait MailListingTrait: ListingTrait {
                 }
                 ListingAction::MoveToOtherAccount(ref _account_name, ref _mailbox_path) => {
                     context.replies.push_back(UIEvent::Notification {
-                        title: Some("Could not move mail".into()),
+                        title: "Could not move mail".into(),
+                        body: Some("Moving to another account is currently unimplemented".into()),
+                        kind: NotificationType::Error(ErrorKind::NotImplemented),
                         source: None,
-                        body: "Moving to another account is currently unimplemented".into(),
-                        kind: Some(NotificationType::Error(ErrorKind::NotImplemented)),
                     });
                 }
                 _ => unreachable!(),
@@ -2031,10 +2034,10 @@ impl Component for Listing {
                                 })
                             {
                                 context.replies.push_back(UIEvent::Notification {
-                                    title: Some("Could not import mail".into()),
-                                    source: None,
-                                    body: err.to_string().into(),
-                                    kind: Some(NotificationType::Error(err.kind)),
+                                    title: "Could not import mail".into(),
+                                    body: None,
+                                    kind: NotificationType::Error(err.kind),
+                                    source: Some(err),
                                 });
                             }
                             return true;
@@ -2063,10 +2066,10 @@ impl Component for Listing {
                                 Ok((a, m)) => (a, m),
                                 Err(err) => {
                                     context.replies.push_back(UIEvent::Notification {
-                                        title: None,
+                                        title: "Could not import e-mail from public-inbox".into(),
+                                        body: None,
+                                        kind: NotificationType::Error(err.kind),
                                         source: Some(err),
-                                        body: "Could not import e-mail from public-inbox".into(),
-                                        kind: Some(NotificationType::Error(ErrorKind::None)),
                                     });
                                     return true;
                                 }
@@ -2134,15 +2137,10 @@ impl Component for Listing {
                                                     {
                                                         context.replies.push_back(
                                                             UIEvent::Notification {
-                                                                title: None,
+                                                                title: "Could not import e-mail from public-inbox".into(),
+                                                                body: None,
+                                                                kind: NotificationType::Error(err.kind),
                                                                 source: Some(err),
-                                                                body: "Could not import e-mail from public-inbox"
-                                                                    .into(),
-                                                                    kind: Some(
-                                                                        NotificationType::Error(
-                                                                            ErrorKind::None,
-                                                                        ),
-                                                                    ),
                                                             },
                                                         );
                                                         return;
@@ -2333,10 +2331,10 @@ impl Component for Listing {
                             if let Some(&mailbox_hash) = account.mailboxes_order.get(idx) {
                                 if let Err(err) = account.refresh(mailbox_hash) {
                                     context.replies.push_back(UIEvent::Notification {
-                                        title: Some("Could not refresh.".into()),
-                                        source: None,
-                                        body: err.to_string().into(),
-                                        kind: Some(NotificationType::Error(err.kind)),
+                                        title: "Could not refresh".into(),
+                                        body: None,
+                                        kind: NotificationType::Error(err.kind),
+                                        source: Some(err),
                                     });
                                 }
                             }

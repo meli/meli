@@ -196,30 +196,30 @@ impl Component for ContactExportDialog {
                     match res {
                         Ok(f) => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some(
-                                    if is_vcf {
-                                        "Exported .vcf"
-                                    } else {
-                                        "Exported JSContact"
-                                    }
+                                title: if is_vcf {
+                                    "Exported .vcf"
+                                } else {
+                                    "Exported JSContact"
+                                }
+                                .into(),
+                                body: Some(
+                                    format!(
+                                        "Exported contact to {fmt} file to\n{path}",
+                                        fmt = extension_s,
+                                        path = f.path().display()
+                                    )
                                     .into(),
                                 ),
-                                body: format!(
-                                    "Exported contact to {fmt} file to\n{path}",
-                                    fmt = extension_s,
-                                    path = f.path().display()
-                                )
-                                .into(),
-                                kind: Some(NotificationType::Info),
+                                kind: NotificationType::Info,
                                 source: None,
                             });
                             self.unrealize(context);
                         }
                         Err(err) => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some("Could not export contact.".into()),
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                title: "Could not export contact".into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
                                 source: Some(err),
                             });
                         }
@@ -445,9 +445,9 @@ impl Component for ContactImportDialog {
                                 }
                                 Err(err) => {
                                     context.replies.push_back(UIEvent::Notification {
-                                        title: Some("Could not import contact.".into()),
-                                        body: err.to_string().into(),
-                                        kind: Some(NotificationType::Error(err.kind)),
+                                        title: "Could not import contact".into(),
+                                        body: None,
+                                        kind: NotificationType::Error(err.kind),
                                         source: Some(err),
                                     });
                                 }
@@ -538,9 +538,9 @@ impl Component for ContactImportDialog {
                                 }
                             };
                             context.replies.push_back(UIEvent::Notification {
-                                title: None,
-                                body: body.into(),
-                                kind: Some(NotificationType::Info),
+                                title: "Contact import result".into(),
+                                body: Some(body.into()),
+                                kind: NotificationType::Info,
                                 source: None,
                             });
                             self.unrealize(context);

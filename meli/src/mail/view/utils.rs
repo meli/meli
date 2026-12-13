@@ -142,11 +142,12 @@ pub fn handle_mailing_list_action(
                     ListAction::No => {
                         if matches!(user_action, MailingListAction::ListPost) {
                             context.replies.push_back(UIEvent::Notification {
-                                title: None,
+                                title: "Cannot post to list".into(),
+                                body: Some(
+                                    "List prohibits posting (It has a List-Post: NO header)".into(),
+                                ),
+                                kind: NotificationType::default(),
                                 source: None,
-                                body: "List prohibits posting (It has a List-Post: NO header)"
-                                    .into(),
-                                kind: None,
                             });
                             return;
                         }
@@ -170,17 +171,17 @@ pub fn handle_mailing_list_action(
     }
 
     if valid_options.is_empty() {
-        let title = Some(user_action.as_str().into());
-        let body = if invalid_options.is_empty() {
+        let title = user_action.as_str().into();
+        let body = Some(if invalid_options.is_empty() {
             format!("No {} header found", user_action.as_str()).into()
         } else {
             format!("Could not parse header values: {:?}", invalid_options).into()
-        };
+        });
         context.replies.push_back(UIEvent::Notification {
             title,
-            source: None,
             body,
-            kind: None,
+            kind: NotificationType::default(),
+            source: None,
         });
         return;
     }
@@ -241,12 +242,10 @@ pub fn handle_mailing_list_action(
                     ) {
                         Err(err) => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some(
-                                    format!("Couldn't send {user_action_as_str} e-mail").into(),
-                                ),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind)),
+                                title: format!("Couldn't send {user_action_as_str} e-mail").into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             });
                         }
                         Ok(fut) => {
@@ -286,6 +285,7 @@ pub fn handle_mailing_list_action(
                         .stdout(Stdio::piped())
                         .stderr(Stdio::piped())
                         .spawn()
+                        .map_err(Error::from)
                     {
                         Ok(child) => {
                             context
@@ -300,10 +300,10 @@ pub fn handle_mailing_list_action(
                         }
                         Err(err) => {
                             context.replies.push_back(UIEvent::Notification {
-                                title: Some(format!("Couldn't launch {url_launcher}").into()),
-                                source: None,
-                                body: err.to_string().into(),
-                                kind: Some(NotificationType::Error(err.kind().into())),
+                                title: format!("Couldn't launch {url_launcher}").into(),
+                                body: None,
+                                kind: NotificationType::Error(err.kind),
+                                source: Some(err),
                             });
                         }
                     }
