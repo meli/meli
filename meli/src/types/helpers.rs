@@ -25,6 +25,7 @@ use std::{
     io::Write as _,
     os::{fd::OwnedFd, unix::fs::PermissionsExt as _},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use melib::{
@@ -73,8 +74,14 @@ impl File {
         std::fs::read_to_string(&self.path).chain_err_related_path(&self.path)
     }
 
+    /// Convenience method to read `File` to `Vec<u8>`.
+    pub fn read(&self) -> Result<Vec<u8>> {
+        std::fs::read(&self.path).chain_err_related_path(&self.path)
+    }
+
     /// Returned `File` will be deleted when dropped if `delete_on_drop` is set,
-    /// so make sure to add it on `context.temp_files` to reap it later.
+    /// so make sure to add it on
+    /// [`context.temporary_files`](crate::state::Context::temporary_files) to reap it later.
     pub fn create_temp_file(
         bytes: &[u8],
         filename: Option<&str>,
@@ -95,6 +102,9 @@ impl File {
                 if p.is_dir() {
                     if let Some(filename) = filename {
                         p.push(filename);
+                        if let Some(ext) = extension {
+                            p.set_extension(ext);
+                        }
                         let parts = p
                             .extension()
                             .and_then(|ext| Some((p.file_stem()?, ext)))
@@ -134,10 +144,13 @@ impl File {
                 }
                 p
             } else {
-                dir.push("meli");
+                dir.push(option_env!("CARGO_PKG_NAME").unwrap_or("meli"));
                 std::fs::DirBuilder::new().recursive(true).create(&dir)?;
                 if let Some(filename) = filename {
                     dir.push(filename);
+                    if let Some(ext) = extension {
+                        dir.set_extension(ext);
+                    }
                     let parts = dir
                         .extension()
                         .and_then(|ext| Some((dir.file_stem()?, ext)))
@@ -173,6 +186,9 @@ impl File {
                 } else {
                     let u = Uuid::new_v4();
                     dir.push(u.as_simple().to_string());
+                    if let Some(ext) = extension {
+                        dir.set_extension(ext);
+                    }
                 }
                 &mut dir
             };
@@ -217,6 +233,61 @@ impl File {
                 (ok @ Ok(_), _) => return ok,
             }
         }
+    }
+
+    pub fn reuse_temp_file(
+        temporary_files: &[Arc<Self>],
+        bytes: &[u8],
+        filename: &str,
+        extension: Option<&str>,
+    ) -> Result<Option<Arc<Self>>> {
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+
+        let filename_value: Cow<'_, str> = {
+            let mut f = Cow::Borrowed(filename);
+            sanitize_filename(&mut f);
+            f
+        };
+        let filename: &str = filename_value.as_ref();
+
+        let mut dir = std::env::temp_dir();
+        dir.push(option_env!("CARGO_PKG_NAME").unwrap_or("meli"));
+        std::fs::DirBuilder::new().recursive(true).create(&dir)?;
+        dir.push(filename);
+        if let Some(ext) = extension {
+            dir.set_extension(ext);
+        }
+        let parts = dir
+            .extension()
+            .and_then(|ext| Some((dir.file_stem()?, ext)))
+            .map(|(stem, ext)| (stem.to_string_lossy().into_owned(), ext.to_os_string()));
+        while dir.try_exists().unwrap_or_default() {
+            macro_rules! check_other {
+                () => {
+                    if let Some(other) = temporary_files.iter().find(|f| f.path == dir) {
+                        if let Ok(other_b) = other.read() {
+                            if other_b == bytes {
+                                return Ok(Some(Arc::clone(other)));
+                            }
+                        }
+                    }
+                };
+            }
+            check_other! {};
+            for i in 0..u8::MAX {
+                dir.pop();
+                if let Some((ref stem, ref ext)) = parts {
+                    dir.push(format!("{stem}_{i}"));
+                    dir.set_extension(ext);
+                } else {
+                    dir.push(format!("{filename}_{i}"));
+                }
+                check_other! {};
+            }
+        }
+        Ok(None)
     }
 }
 

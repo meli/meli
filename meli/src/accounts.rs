@@ -50,7 +50,7 @@ use crate::{
     conf::{data_types::SearchBackend, AccountConf, FileMailboxConf},
     jobs::{IsAsync, JobId, JoinHandle},
     state::MainLoopHandler,
-    types::{ForkedProcess, NotificationType, StatusEvent, ThreadEvent, UIEvent},
+    types::{File, ForkedProcess, NotificationType, StatusEvent, ThreadEvent, UIEvent},
 };
 
 mod backend_ops;
@@ -957,7 +957,7 @@ impl Account {
         if let Some(mailbox_hash) = saved_at {
             Ok(mailbox_hash)
         } else {
-            let file = crate::types::File::create_temp_file(bytes, None, None, Some("eml"), false)?;
+            let file = File::create_temp_file(bytes, None, None, Some("eml"), false)?;
             log::trace!("message saved in {}", file.path().display());
             log::info!(
                 "Message was stored in {} so that you can restore it manually",
@@ -1690,7 +1690,7 @@ impl Account {
                                 .job_executor
                                 .set_job_success(job_id, false);
                             log::error!("Could not save message: {err}");
-                            match crate::types::File::create_temp_file(
+                            match File::create_temp_file(
                                 bytes,
                                 None,
                                 None,

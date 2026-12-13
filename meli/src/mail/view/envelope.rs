@@ -54,8 +54,8 @@ use crate::{
     state::{Context, MainLoopHandler},
     terminal::{cells::CellBuffer, keys::Key, Area},
     types::{
-        File, ForkedProcess, Link, NotificationType, ProcessRequest, ProcessResultFn,
-        SpawnInteractionFn, StatusEvent, ThreadEvent, UIEvent,
+        ForkedProcess, Link, NotificationType, ProcessRequest, ProcessResultFn, SpawnInteractionFn,
+        StatusEvent, ThreadEvent, UIEvent,
     },
     utilities::{Pager, UIDialog},
 };
@@ -1595,40 +1595,43 @@ impl Component for EnvelopeView {
                         ContentType::Other { .. } => {
                             let attachment_type = attachment.mime_type();
                             let filename = attachment.filename();
-                            if let Ok(command) = query_default_app(&attachment_type) {
-                                let res = File::create_temp_file(
+                            let command = query_default_app(&attachment_type).ok().map(Cow::Owned);
+                            let command = if cfg!(target_os = "macos") {
+                                command.or(Some(Cow::Borrowed("open")))
+                            } else if cfg!(target_os = "linux") {
+                                command.or(Some(Cow::Borrowed("xdg-open")))
+                            } else {
+                                command
+                            };
+                            if let Some(command) = command {
+                                match context.create_temp_file(
                                     &attachment.decode(self.view_settings.charset.into()),
                                     filename.as_deref(),
                                     None,
                                     None,
-                                    true,
-                                )
-                                .and_then(|p| {
-                                    let exec_cmd = desktop_exec_to_command(
-                                        &command,
-                                        p.path().display().to_string(),
-                                        false,
-                                    );
-                                    let child = Command::new("sh")
-                                        .args(["-c", &exec_cmd])
-                                        .stdin(Stdio::piped())
-                                        .stdout(Stdio::piped())
-                                        .stderr(Stdio::piped())
-                                        .spawn()?;
-                                    Ok((p, exec_cmd, child))
-                                });
-                                match res {
-                                    Ok((p, exec_cmd, child)) => {
-                                        context.temp_files.push(p);
-                                        context
-                                            .children
-                                            .entry(command.clone().into())
-                                            .or_default()
-                                            .push(ForkedProcess::Generic {
-                                                id: command.into(),
-                                                command: Some(exec_cmd.into()),
-                                                child,
-                                            });
+                                ) {
+                                    Ok(f) => {
+                                        context.replies.push_back(UIEvent::ProcessRequest(
+                                            Box::new(ProcessRequest {
+                                                owner: Some(self.id),
+                                                command: {
+                                                    let exec_cmd = desktop_exec_to_command(
+                                                        &command,
+                                                        f.path().display().to_string(),
+                                                        false,
+                                                    );
+                                                    let mut cmd = Command::new("sh");
+                                                    cmd.args(["-c", &exec_cmd])
+                                                        .stdin(Stdio::piped())
+                                                        .stdout(Stdio::piped())
+                                                        .stderr(Stdio::piped());
+                                                    cmd
+                                                },
+                                                spawn: None,
+                                                result_cb: None,
+                                                temporary_files: vec![f],
+                                            }),
+                                        ));
                                     }
                                     Err(err) => {
                                         context.replies.push_back(UIEvent::Notification {

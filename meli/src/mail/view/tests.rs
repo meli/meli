@@ -192,10 +192,10 @@ RAsUgFNAADs=
     assert_eq!(parts.len(), 2, "expected two parts: {parts:?}");
     parts[0].launch_html_open(&mut ctx).unwrap();
     assert_eq!(
-        ctx.temp_files.len(),
+        ctx.temporary_files.len(),
         2,
-        "expected two temp_files: {:?}",
-        ctx.temp_files
+        "expected two temporary_files: {:?}",
+        ctx.temporary_files
     );
     let reply = ctx.replies.pop_front().expect("ProcessRequest");
     let UIEvent::ProcessRequest(reply) = reply else {
@@ -210,12 +210,12 @@ RAsUgFNAADs=
         reply.command.get_args().collect::<Vec<_>>(),
         vec![
             "-c",
-            &format!("echo {}", ctx.temp_files[1].path().display())
+            &format!("echo {}", ctx.temporary_files[1].path().display())
         ],
         "expected html_open in process request: {reply:?}",
     );
     let html_path = ctx
-        .temp_files
+        .temporary_files
         .iter()
         .find_map(|f| {
             if f.path().extension().unwrap() == "html" {
@@ -226,7 +226,7 @@ RAsUgFNAADs=
         })
         .unwrap();
     let gif_path = ctx
-        .temp_files
+        .temporary_files
         .iter()
         .find_map(|f| {
             if f.path().extension().unwrap() == "gif" {

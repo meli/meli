@@ -48,7 +48,7 @@ use crate::{
     state::Context,
     terminal::{cells::CellBuffer, Area},
     try_recv_timeout,
-    types::{File, NotificationType, ProcessRequest, StatusEvent, UIEvent},
+    types::{NotificationType, ProcessRequest, StatusEvent, UIEvent},
 };
 
 #[derive(Clone, Debug)]
@@ -892,21 +892,22 @@ impl ViewFilter {
                 "Couldn't find a default application for html files",
             ));
         };
+        let mut temporary_files = vec![];
         let unfiltered = if self.cids.is_empty() {
             Cow::Borrowed(&self.unfiltered)
         } else {
             let mut unfiltered = self.unfiltered.clone();
             for (cid, (filename, bytes)) in &self.cids {
-                let f = File::create_temp_file(bytes, filename.as_deref(), None, None, true)?;
+                let f = context.create_temp_file(bytes, filename.as_deref(), None, None)?;
                 unfiltered =
                     unfiltered.replace(cid.as_bytes(), f.path().display().to_string().as_bytes());
-                context.temp_files.push(f);
+                temporary_files.push(f);
             }
             Cow::Owned(unfiltered)
         };
-        let p = File::create_temp_file(unfiltered.as_ref(), None, None, Some("html"), true)?;
+        let p = context.create_temp_file(unfiltered.as_ref(), None, None, Some("html"))?;
         let exec_cmd = desktop_exec_to_command(&command, p.path().display().to_string(), false);
-        context.temp_files.push(p);
+        temporary_files.push(p);
         context
             .replies
             .push_back(UIEvent::ProcessRequest(Box::new(ProcessRequest {
@@ -921,7 +922,7 @@ impl ViewFilter {
                 },
                 spawn: None,
                 result_cb: None,
-                temporary_files: vec![],
+                temporary_files,
             })));
         Ok(())
     }

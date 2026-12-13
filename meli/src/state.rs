@@ -166,7 +166,7 @@ pub struct Context {
     cursor_color: Option<RgbColor>,
     /// Children processes
     pub children: IndexMap<Cow<'static, str>, Vec<ForkedProcess>>,
-    pub temp_files: Vec<File>,
+    pub temporary_files: Vec<Arc<File>>,
     pub component_states: IndexMap<String, serde_json::Value>,
 }
 
@@ -298,7 +298,7 @@ impl Context {
             replies: VecDeque::with_capacity(0),
             realized: IndexMap::default(),
             unrealized: IndexSet::default(),
-            temp_files: Vec::new(),
+            temporary_files: Vec::new(),
             current_dir: std::env::current_dir().unwrap().expand(),
             children: IndexMap::default(),
             cmd_buf: None,
@@ -389,6 +389,27 @@ impl Context {
 
     pub fn cursor_color(&self) -> Option<RgbColor> {
         self.cursor_color
+    }
+
+    pub fn create_temp_file(
+        &mut self,
+        bytes: &[u8],
+        filename: Option<&str>,
+        path: Option<&mut PathBuf>,
+        extension: Option<&str>,
+    ) -> Result<Arc<File>> {
+        if let (Some(filename), None) = (filename, &path) {
+            if let Some(f) =
+                File::reuse_temp_file(&self.temporary_files, bytes, filename, extension)?
+            {
+                return Ok(f);
+            }
+        }
+        let f = Arc::new(File::create_temp_file(
+            bytes, filename, path, extension, true,
+        )?);
+        self.temporary_files.push(Arc::clone(&f));
+        Ok(f)
     }
 }
 
@@ -610,7 +631,7 @@ impl State {
                 replies: VecDeque::with_capacity(5),
                 realized: IndexMap::default(),
                 unrealized: IndexSet::default(),
-                temp_files: Vec::new(),
+                temporary_files: Vec::new(),
                 component_states,
                 current_dir: std::env::current_dir()?.expand(),
                 children: IndexMap::default(),
