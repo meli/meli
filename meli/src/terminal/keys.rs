@@ -160,7 +160,7 @@ impl<'de> Deserialize<'de> for Key {
 
             fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
                 formatter
-                    .write_str("a valid key value. Please consult the manual for valid key inputs.")
+                    .write_str("a valid key value. Please consult the manual for valid key inputs")
             }
 
             fn visit_char<E>(self, value: char) -> Result<Key, E>
@@ -198,7 +198,7 @@ impl<'de> Deserialize<'de> for Key {
                             }
                         }
                         Err(de::Error::custom(format!(
-                            "`{}` should be a number 1 <= n <= 12 instead.",
+                            "`{}` should be a number 1 <= n <= 12 instead",
                             &s[1..]
                         )))
                     }
@@ -210,7 +210,7 @@ impl<'de> Deserialize<'de> for Key {
                         }
 
                         Err(de::Error::custom(format!(
-                            "`{}` should be a lowercase and alphanumeric character instead.",
+                            "`{}` should be a lowercase and alphanumeric character instead",
                             &s[2..]
                         )))
                     }
@@ -221,7 +221,7 @@ impl<'de> Deserialize<'de> for Key {
                             return Ok(Key::Ctrl(c));
                         }
                         Err(de::Error::custom(format!(
-                            "`{}` should be a lowercase and alphanumeric character instead.",
+                            "`{}` should be a lowercase and alphanumeric character instead",
                             &s[2..]
                         )))
                     }
@@ -235,7 +235,7 @@ impl<'de> Deserialize<'de> for Key {
 
                         Err(de::Error::custom(format!(
                             "Cannot derive shortcut from `{value}`. Please consult the manual for \
-                             valid key inputs."
+                             valid key inputs"
                         )))
                     }
                 }
@@ -316,22 +316,22 @@ fn test_key_serde() {
 
     assert_de_tokens_error::<Key>(
         &[Token::Str("C-V")],
-        "`V` should be a lowercase and alphanumeric character instead.",
+        "`V` should be a lowercase and alphanumeric character instead",
     );
     assert_de_tokens_error::<Key>(
         &[Token::Str("M-V")],
-        "`V` should be a lowercase and alphanumeric character instead.",
+        "`V` should be a lowercase and alphanumeric character instead",
     );
     assert_de_tokens_error::<Key>(
         &[Token::Str("F13")],
-        "`13` should be a number 1 <= n <= 12 instead.",
+        "`13` should be a number 1 <= n <= 12 instead",
     );
     assert_de_tokens_error::<Key>(
         &[Token::Str("Fc")],
-        "`c` should be a number 1 <= n <= 12 instead.",
+        "`c` should be a number 1 <= n <= 12 instead",
     );
     assert_de_tokens_error::<Key>(
         &[Token::Str("adsfsf")],
-        "Cannot derive shortcut from `adsfsf`. Please consult the manual for valid key inputs.",
+        "Cannot derive shortcut from `adsfsf`. Please consult the manual for valid key inputs",
     );
 }

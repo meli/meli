@@ -662,7 +662,7 @@ impl<'m> Ask<'m> {
             buffer.clear();
             reader
                 .read_line(&mut buffer)
-                .expect("Could not read from stdin.");
+                .expect("Could not read from stdin");
 
             match (buffer.trim(), self.default) {
                 ("", Some(val)) => return val,

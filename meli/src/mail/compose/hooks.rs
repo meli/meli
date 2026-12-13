@@ -111,7 +111,7 @@ impl Hook {
                     .map_err(|err| -> Error {
                         Error::new(format!(
                             "could not execute `{command}`. Check if its binary is in PATH or if \
-                             the command is valid."
+                             the command is valid"
                         ))
                         .set_source(Some(Box::new(err)))
                     })?;
@@ -175,7 +175,7 @@ fn past_date_warn(_ctx: &Context, draft: &Draft) -> Result<()> {
         let diff = now.abs_diff(v);
         if diff >= 60 * 60 {
             return Err(format!(
-                "Value of Date header is {} minutes in the {}.",
+                "Value of Date header is {} minutes in the {}",
                 diff / 60,
                 if now > v { "past" } else { "future" }
             )
@@ -199,7 +199,7 @@ fn important_header_warn(_ctx: &Context, draft: &Draft) -> Result<()> {
                 return Err(Error::new(format!("{hdr} header value is invalid"))
                     .set_source(Some(Box::new(err))))
             }
-            None => return Err(format!("{hdr} header is missing and should be present.").into()),
+            None => return Err(format!("{hdr} header is missing and should be present").into()),
         }
     }
 
@@ -211,10 +211,10 @@ fn important_header_warn(_ctx: &Context, draft: &Draft) -> Result<()> {
         {
             Some(Err(err)) => {
                 return Err(
-                    Error::new("Date header value is invalid.").set_source(Some(Box::new(err)))
+                    Error::new("Date header value is invalid").set_source(Some(Box::new(err)))
                 )
             }
-            Some(Ok(0)) => return Err(Error::new("Date header value is invalid.")),
+            Some(Ok(0)) => return Err(Error::new("Date header value is invalid")),
             _ => {}
         }
     }
@@ -247,11 +247,11 @@ fn missing_attachment_warn(_ctx: &Context, draft: &Draft) -> Result<()> {
         .unwrap_or(false)
         && draft.attachments.is_empty()
     {
-        return Err("Subject mentions attachments but attachments are empty.".into());
+        return Err("Subject mentions attachments but attachments are empty".into());
     }
 
     if draft.body.to_lowercase().contains("attach") && draft.attachments.is_empty() {
-        return Err("Draft body mentions attachments but attachments are empty.".into());
+        return Err("Draft body mentions attachments but attachments are empty".into());
     }
 
     Ok(())
@@ -271,7 +271,7 @@ fn empty_draft_warn(_ctx: &Context, draft: &Draft) -> Result<()> {
         .is_none()
         && draft.body.trim().is_empty()
     {
-        return Err("Both Subject and body are empty.".into());
+        return Err("Both Subject and body are empty".into());
     }
 
     Ok(())
@@ -315,7 +315,7 @@ mod tests {
             "PASTDATEWARN should complain about Date value being in the past: {err_msg}"
         );
         assert!(
-            err_msg.ends_with(" minutes in the past."),
+            err_msg.ends_with(" minutes in the past"),
             "PASTDATEWARN should complain about Date value being in the past: {err_msg}"
         );
     }
@@ -355,7 +355,7 @@ mod tests {
         println!("Check for invalid Date header value…");
         let err_msg = hook(&mut ctx, &mut draft).unwrap_err().to_string();
         assert_eq!(
-            err_msg, "Date header value is invalid.",
+            err_msg, "Date header value is invalid",
             "HEADERWARN should complain about Date value being invalid: {err_msg}"
         );
 
@@ -398,12 +398,12 @@ mod tests {
         );
         let err_msg = hook(&mut ctx, &mut draft).unwrap_err().to_string();
         assert_eq!(
-            err_msg, "Subject mentions attachments but attachments are empty.",
+            err_msg, "Subject mentions attachments but attachments are empty",
             "MISSINGATTACHMENTWARN should complain about missing attachments: {err_msg}"
         );
 
         draft
-            .set_header(HeaderName::SUBJECT, "Hello.".into())
+            .set_header(HeaderName::SUBJECT, "Hello".into())
             .set_body("Attachments included".to_string());
         println!(
             "Check that mentioning attachments in body produces a warning if draft has no \
@@ -411,7 +411,7 @@ mod tests {
         );
         let err_msg = hook(&mut ctx, &mut draft).unwrap_err().to_string();
         assert_eq!(
-            err_msg, "Draft body mentions attachments but attachments are empty.",
+            err_msg, "Draft body mentions attachments but attachments are empty",
             "MISSINGATTACHMENTWARN should complain about missing attachments: {err_msg}"
         );
 
@@ -446,7 +446,7 @@ mod tests {
         println!("Check that empty draft produces a warning…");
         let err_msg = hook(&mut ctx, &mut draft).unwrap_err().to_string();
         assert_eq!(
-            err_msg, "Both Subject and body are empty.",
+            err_msg, "Both Subject and body are empty",
             "EMPTYDRAFTWARN should complain about empty draft: {err_msg}"
         );
 

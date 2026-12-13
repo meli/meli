@@ -1144,10 +1144,10 @@ impl Component for ThreadView {
 
                 let failures = results.iter().filter(|b| **b).count();
                 let body = if failures == results.len() {
-                    "Could not export thread, check error logs.".into()
+                    "Could not export thread, check error logs".into()
                 } else if failures > 0 {
                     format!(
-                        "Saved at {path}: {failures}/{total} could not be saved, check error logs.",
+                        "Saved at {path}: {failures}/{total} could not be saved, check error logs",
                         path = path.display(),
                         total = results.len()
                     )

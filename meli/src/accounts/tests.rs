@@ -253,7 +253,7 @@ fn test_accounts_mailbox_by_path_error_msg() {
         assert_eq!(
             account.mailbox_by_path("box").unwrap_err().to_string(),
             Error {
-                summary: "Mailbox with that path not found.".into(),
+                summary: "Mailbox with that path not found".into(),
                 details: Some(
                     "Some matching paths that were found: [\"inbox\"]. You can inspect the list \
                      of mailbox paths of an account with the manage-mailboxes command."
@@ -317,7 +317,7 @@ fn test_accounts_mailbox_by_path_error_msg() {
         assert_eq!(
             account.mailbox_by_path("rchive").unwrap_err().to_string(),
             Error {
-                summary: "Mailbox with that path not found.".into(),
+                summary: "Mailbox with that path not found".into(),
                 details: Some(
                     "Some matching paths that were found: [\"inbox/Archive\", \
                      \"inbox/Archive/Archive (old)\"]. You can inspect the list of mailbox paths \
@@ -358,7 +358,7 @@ fn test_accounts_mailbox_by_path_error_msg() {
         assert_eq!(
             account.mailbox_by_path("rchive").unwrap_err().to_string(),
             Error {
-                summary: "Mailbox with that path not found.".into(),
+                summary: "Mailbox with that path not found".into(),
                 details: Some(
                     "Some matching paths that were found: [\"inbox/Archive\", \
                      \"inbox/Archive/Archive1\", \"inbox/Archive/Archive2\", \
@@ -452,7 +452,7 @@ fn test_accounts_mailbox_by_path_error_msg() {
         assert_eq!(
             account.mailbox_by_path("inbox").unwrap_err().to_string(),
             Error {
-                summary: "Mailbox with that path not found.".into(),
+                summary: "Mailbox with that path not found".into(),
                 details: Some(
                     "You can inspect the list of mailbox paths of an account with the \
                      manage-mailboxes command."
@@ -502,7 +502,7 @@ fn test_accounts_mailbox_by_path_error_msg() {
         assert_eq!(
             account.mailbox_by_path("rchive").unwrap_err().to_string(),
             Error {
-                summary: "Mailbox with that path not found.".into(),
+                summary: "Mailbox with that path not found".into(),
                 details: Some(
                     "Some matching paths that were found: [\"Archive1\", \"Archive2\", \
                      \"Archive3\", \"Archive4\", \"Archive5\"] and 5 others. You can inspect the \
@@ -525,7 +525,7 @@ fn test_accounts_mailbox_by_path_error_msg() {
                 .unwrap_err()
                 .to_string(),
             Error {
-                summary: "Mailbox with that path not found.".into(),
+                summary: "Mailbox with that path not found".into(),
                 details: Some(
                     "You can inspect the list of mailbox paths of an account with the \
                      manage-mailboxes command."

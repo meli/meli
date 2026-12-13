@@ -62,10 +62,10 @@ fn new_maildir_backend(
 ) -> Result<Box<MaildirType>> {
     let root_mailbox = temp_dir.path().join("inbox");
     {
-        std::fs::create_dir(&root_mailbox).expect("Could not create root mailbox directory.");
+        std::fs::create_dir(&root_mailbox).expect("Could not create root mailbox directory");
         for d in &["cur", "new", "tmp"] {
             std::fs::create_dir(root_mailbox.join(d))
-                .expect("Could not create root mailbox directory contents.");
+                .expect("Could not create root mailbox directory contents");
         }
     }
 
@@ -106,7 +106,7 @@ fn test_sqlite3_reindex() {
 
     /// Account name to use throughout the test.
     const ACCOUNT_NAME: &str = "test";
-    const DB_FILE_SHOULD_EXIST_ERR_MSG: &str = "A db file should now exist, after indexing.";
+    const DB_FILE_SHOULD_EXIST_ERR_MSG: &str = "A db file should now exist, after indexing";
 
     let _logger = Logger::new_with(LogLevel::TRACE, true);
 

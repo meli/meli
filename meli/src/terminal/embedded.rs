@@ -139,7 +139,7 @@ pub fn create_pty(
         .chain_err_summary(|| {
             format!(
                 "Could not convert command `{command:?}` into a C string; it should contain no \
-                 NUL bytes."
+                 NUL bytes"
             )
         })?;
 
@@ -261,7 +261,7 @@ pub fn create_pty(
                             .chain_err_summary(|| {
                                 format!(
                                     "Could not convert shell path `{}` into a C string; it should \
-                                     contain no NUL bytes.",
+                                     contain no NUL bytes",
                                     p.display()
                                 )
                             }),

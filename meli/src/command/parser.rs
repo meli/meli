@@ -434,7 +434,7 @@ pub(super) fn goto(input: &str) -> IResult<&str, Result<Action, CommandError>> {
     let (input, nth) = command_err!(nom
                                usize_c(input),
                                input,
-                               "Argument must be an integer.",
+                               "Argument must be an integer",
                                None);
     arg_chk!(finish check, input);
     let (input, _) = eof(input)?;

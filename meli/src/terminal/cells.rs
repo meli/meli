@@ -1509,7 +1509,7 @@ impl<'de> Deserialize<'de> for Attr {
         if let Ok(s) = <String>::deserialize(deserializer) {
             Self::from_string_de::<'de, D, String>(s)
         } else {
-            Err(de::Error::custom("Attributes value must be a string."))
+            Err(de::Error::custom("Attributes value must be a string"))
         }
     }
 }
@@ -1547,7 +1547,7 @@ impl Attr {
                 Ok(ret)
             }
             _ => Err(de::Error::custom(
-                r#"Text attribute value must either be a single attribute (eg "Bold") or a combination of attributes separated by "|" (eg "Bold|Underline"). Valid attributes are "Default", "Bold", "Italics", "Underline", "Undercurl", "Blink", "Reverse" and "Hidden"."#,
+                r#"Text attribute value must either be a single attribute (eg "Bold") or a combination of attributes separated by "|" (eg "Bold|Underline"). Valid attributes are "Default", "Bold", "Italics", "Underline", "Undercurl", "Blink", "Reverse" and "Hidden""#,
             )),
         }
     }

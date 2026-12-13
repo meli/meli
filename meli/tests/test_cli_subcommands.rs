@@ -405,7 +405,7 @@ fn config_not_exists_generate(env: &Env, conf: &Path) {
     output
         .code(1)
         .stderr(predicate::eq(
-            "Configuration error: Edit the sample configuration and relaunch meli.\n",
+            "Configuration error: Edit the sample configuration and relaunch meli\n",
         ))
         .stdout(
             predicate::eq(

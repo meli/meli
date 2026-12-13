@@ -237,9 +237,9 @@ impl Component for KeySelection {
                                 } else {
                                     *self = Self::Error {
                                         err: if pattern.is_empty() {
-                                            Error::new("No keys found.")
+                                            Error::new("No keys found")
                                         } else {
-                                            Error::new(format!("No keys found for {pattern}."))
+                                            Error::new(format!("No keys found for {pattern}"))
                                         },
                                         id,
                                     }
@@ -584,7 +584,7 @@ mod tests {
                         KeySelection::Error {
                             ref id,
                             ref err
-                        } if *id == component_id && err.to_string() == melib::error::Error::new("No keys found.").to_string(),
+                        } if *id == component_id && err.to_string() == melib::error::Error::new("No keys found").to_string(),
                     ),
                     "key_sel should have been an error but is: {key_sel:?}"
                 );

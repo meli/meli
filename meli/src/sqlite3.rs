@@ -577,7 +577,7 @@ impl AccountCache {
         if !db_desc.exists().unwrap_or(false) {
             return Err(Error::new(format!(
                 "Database hasn't been initialised for account `{acc_name}`. Run `reindex` command \
-                 to build an index."
+                 to build an index"
             )));
         }
         let query = query_to_sql(&query);

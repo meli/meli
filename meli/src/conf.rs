@@ -396,7 +396,7 @@ impl FileSettings {
         if !config_path.exists() {
             let path_string = config_path.display().to_string();
             if path_string.is_empty() {
-                return Err(Error::new("Given configuration path is empty.")
+                return Err(Error::new("Given configuration path is empty")
                     .set_kind(ErrorKind::Configuration));
             }
             #[cfg(not(test))]
@@ -411,7 +411,7 @@ impl FileSettings {
             if ask.run(&mut stdout, &mut stdin.lock()) {
                 create_config_file(&config_path)?;
                 return Err(
-                    Error::new("Edit the sample configuration and relaunch meli.")
+                    Error::new("Edit the sample configuration and relaunch meli")
                         .set_kind(ErrorKind::Configuration),
                 );
             }
@@ -419,7 +419,7 @@ impl FileSettings {
             return Ok(Self::default());
             #[cfg(not(test))]
             return Err(
-                Error::new("No configuration file found.").set_kind(ErrorKind::Configuration)
+                Error::new("No configuration file found").set_kind(ErrorKind::Configuration)
             );
         }
 
@@ -473,7 +473,7 @@ impl FileSettings {
             themes::AUTO | themes::DARK | themes::LIGHT => {}
             t if s.terminal.themes.other_themes.contains_key(t) => {}
             t => {
-                return Err(Error::new(format!("Theme `{t}` was not found."))
+                return Err(Error::new(format!("Theme `{t}` was not found"))
                     .set_kind(ErrorKind::Configuration));
             }
         }
@@ -579,7 +579,7 @@ impl FileSettings {
             themes::AUTO | themes::DARK | themes::LIGHT => {}
             t if s.terminal.themes.other_themes.contains_key(t) => {}
             t => {
-                return Err(Error::new(format!("Theme `{t}` was not found."))
+                return Err(Error::new(format!("Theme `{t}` was not found"))
                     .set_kind(ErrorKind::Configuration));
             }
         }
@@ -750,7 +750,7 @@ mod deserializers {
     {
         let s = <String>::deserialize(deserializer)?;
         if s.is_empty() {
-            Err(de::Error::custom("This field value cannot be empty."))
+            Err(de::Error::custom("This field value cannot be empty"))
         } else {
             Ok(s.into())
         }

@@ -2050,7 +2050,7 @@ impl Component for Listing {
                                 .iter()
                                 .position(|(_, acc)| acc.name() == account)
                                 .ok_or_else(|| {
-                                    Error::new(format!("Account {account} was not found."))
+                                    Error::new(format!("Account {account} was not found"))
                                         .set_kind(ErrorKind::NotFound)
                                 })
                                 .and_then(|account_index| {

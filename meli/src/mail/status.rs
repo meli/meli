@@ -164,7 +164,7 @@ impl AccountStatus {
             let area = self.content.area().skip(1, line);
             self.content.grid_mut().write_string(
                 &if a.active_jobs.is_empty() && total == 0 {
-                    Cow::Borrowed("None.")
+                    Cow::Borrowed("None")
                 } else if total == a.active_jobs.len() {
                     Cow::Owned(format!("{total} tasks"))
                 } else {

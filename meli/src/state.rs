@@ -658,12 +658,6 @@ impl State {
             if !s.context.accounts[i].backend_capabilities.is_remote {
                 s.context.accounts[i].watch(None);
             }
-            if s.context.is_online_idx(i).is_ok() && s.context.accounts[i].is_empty() {
-                //return Err(Error::new(format!(
-                //    "Account {} has no mailboxes configured.",
-                //    s.context.accounts[i].name()
-                //)));
-            }
         }
         s.context.restore_input();
         Ok(s)

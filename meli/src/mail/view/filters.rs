@@ -398,7 +398,7 @@ impl ViewFilter {
                 }
             }
             return Err(Error::new(format!(
-                "Cannot view {} attachment as text.",
+                "Cannot view {} attachment as text",
                 att.content_type,
             ))
             .set_kind(ErrorKind::ValueError));
@@ -534,7 +534,7 @@ impl ViewFilter {
                     ..att.clone()
                 };
                 return Ok(Self {
-                    notice: Some("Unverified signature.".into()),
+                    notice: Some("Unverified signature".into()),
                     ..Self::new_attachment(&att, SmallVec::new(), view_settings, context)?
                 });
             }
@@ -636,7 +636,7 @@ impl ViewFilter {
                             Ok(FilterOutput {
                                 attachment,
                                 raw: bytes,
-                                notice: Some("Decrypted content.".into()),
+                                notice: Some("Decrypted content".into()),
                                 metadata: Some(FilterOutputMetadata::Decrypted(metadata)),
                             })
                         }
@@ -705,7 +705,7 @@ impl ViewFilter {
                         Ok(FilterOutput {
                             attachment,
                             raw: bytes,
-                            notice: Some("Decrypted cleartext content.".into()),
+                            notice: Some("Decrypted cleartext content".into()),
                             metadata: Some(FilterOutputMetadata::Decrypted(metadata)),
                         })
                     }
@@ -889,7 +889,7 @@ impl ViewFilter {
         };
         let Some(command) = command else {
             return Err(Error::new(
-                "Couldn't find a default application for html files.",
+                "Couldn't find a default application for html files",
             ));
         };
         let unfiltered = if self.cids.is_empty() {
@@ -1000,7 +1000,7 @@ impl ViewFilter {
                 self.event_handler = None;
                 /* Job was canceled or worker panicked */
                 self.body_text = ViewFilterContent::Error {
-                    inner: Error::new("Job failed.").set_source(Some(Box::new(err))),
+                    inner: Error::new("Job failed").set_source(Some(Box::new(err))),
                 };
                 self.notice = Some(
                     format!(

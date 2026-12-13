@@ -28,7 +28,7 @@ use crate::command::actions::MailboxOperation;
 impl Account {
     pub fn mailbox_operation(&mut self, op: MailboxOperation) -> Result<JobId> {
         if self.settings.account.read_only {
-            return Err(Error::new("Account is read-only."));
+            return Err(Error::new("Account is read-only"));
         }
         match op {
             MailboxOperation::Create(path) => {
@@ -51,7 +51,7 @@ impl Account {
             }
             MailboxOperation::Delete(path) => {
                 if self.mailbox_entries.len() == 1 {
-                    return Err(Error::new("Cannot delete only mailbox."));
+                    return Err(Error::new("Cannot delete only mailbox"));
                 }
 
                 let mailbox_hash = self.mailbox_by_path(&path)?;
@@ -140,7 +140,9 @@ impl Account {
                 );
                 Ok(job_id)
             }
-            MailboxOperation::SetPermissions(_) => Err(Error::new("Not implemented.")),
+            MailboxOperation::SetPermissions(_) => {
+                Err(Error::new("Not implemented").set_kind(ErrorKind::NotImplemented))
+            }
         }
     }
 
@@ -214,7 +216,7 @@ impl Account {
                             self.main_loop_handler.send(ThreadEvent::UIEvent(
                                     UIEvent::AccountStatusChange(
                                         self.hash,
-                                        Some("Loaded mailboxes.".into()),
+                                        Some("Loaded mailboxes".into()),
                                     ),
                             ));
                         }

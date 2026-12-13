@@ -54,7 +54,7 @@ pub fn parse_manpage(src: &str) -> Result<ManPages> {
         "meli.conf" | "meli.conf.5" | "conf" | "config" | "configuration" => Ok(ManPages::Conf),
         "meli-themes" | "meli-themes.5" | "themes" | "theming" | "theme" => Ok(ManPages::Themes),
         "meli.conf.examples" | "meli.conf.examples.5" => Ok(ManPages::ConfExamples),
-        _ => Err(Error::new(format!("Invalid documentation page: {src}",))),
+        _ => Err(Error::new(format!("Invalid documentation page {src:?}"))),
     }
 }
 
@@ -150,13 +150,15 @@ impl ManPages {
             let text = crate::subcommands::man(p, true)?;
             path.push(dir);
             std::fs::create_dir_all(&path).map_err(|err| {
-                Error::new(format!("Could not create {} directory.", path.display()))
+                Error::new(format!("Could not create {} directory", path.display()))
+                    .set_related_path(Some(&path))
                     .set_source(Some(Box::new(err)))
             })?;
             path.push(p.to_string());
 
             fs::write(&path, text.as_bytes()).map_err(|err| {
                 Error::new(format!("Could not write to {}", path.display()))
+                    .set_related_path(Some(&path))
                     .set_source(Some(Box::new(err)))
             })?;
             log::trace!("Installed {} to {}", p, path.display());

@@ -291,7 +291,7 @@ pub fn tool(path: Option<PathBuf>, opt: ToolOpt) -> Result<()> {
             for a in conf.accounts.keys() {
                 println!("{a}");
             }
-            return Err("Try again with a valid account name.".into());
+            return Err("Try again with a valid account name".into());
         }
         if logger.log_level() != conf.log.maximum_level {
             logger.change_log_level(conf.log.maximum_level)

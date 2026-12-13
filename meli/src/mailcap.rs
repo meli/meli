@@ -274,7 +274,7 @@ impl MailcapEntry<'static> {
             }
         }
         if file_candidates.is_empty() {
-            return Err(Error::new("No mailcap file found.").set_kind(ErrorKind::NotFound));
+            return Err(Error::new("No mailcap file found").set_kind(ErrorKind::NotFound));
         }
 
         let content_type = a.content_type().to_string();
@@ -364,7 +364,7 @@ impl MailcapEntry<'static> {
         }
 
         Err(Error::new(format!(
-            "No mailcap entry found for {content_type}.",
+            "No mailcap entry found for {content_type}",
             content_type = a.content_type()
         ))
         .set_kind(ErrorKind::NotFound))
@@ -2177,7 +2177,7 @@ text/html; less; needsterminal;
                 &MailcapEntry::<'static>::execute(owner, &attachment)
                     .unwrap_err()
                     .to_string(),
-                "Not found error: No mailcap entry found for audio/ogg."
+                "Not found error: No mailcap entry found for audio/ogg"
             );
         }
         {

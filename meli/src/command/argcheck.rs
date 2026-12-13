@@ -55,7 +55,7 @@ impl<const MIN: u8, const MAX: u8> ArgCheck<MIN, MAX> {
                 given: 0,
                 __func__,
                 inner: format!(
-                    "needs {}{} arguments.",
+                    "needs {}{} arguments",
                     if MIN == MAX { "at least " } else { "" },
                     MIN
                 )
@@ -91,7 +91,7 @@ impl<const MIN: u8, const MAX: u8> ArgCheck<MIN, MAX> {
                 given: new_value,
                 __func__,
                 inner: format!(
-                    "needs {}{} arguments.",
+                    "needs {}{} arguments",
                     if MIN == MAX { "at least " } else { "" },
                     MIN
                 )
@@ -128,7 +128,7 @@ impl<const MIN: u8, const MAX: u8> ArgCheck<MIN, MAX> {
                 given: so_far + 1,
                 __func__,
                 inner: format!(
-                    "needs {}{} arguments.",
+                    "needs {}{} arguments",
                     if MIN == MAX { "at least " } else { "" },
                     MIN
                 )

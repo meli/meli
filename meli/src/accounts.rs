@@ -242,7 +242,7 @@ impl Account {
                 if !matches!(db_path.try_exists(), Ok(true)) {
                     log::info!(
                         "An sqlite3 search database for account `{}` seems to be missing, a new \
-                         one will be created.",
+                         one will be created",
                         name
                     );
                     main_loop_handler.send(ThreadEvent::UIEvent(UIEvent::Action(
@@ -408,7 +408,7 @@ impl Account {
         match self.settings.conf.default_mailbox {
             Some(ref v) if !default_mailbox.is_empty() => {
                 let err = Error::new(format!(
-                    "Account `{}` has default mailbox set as `{v}` but it doesn't exist.",
+                    "Account `{}` has default mailbox set as `{v}` but it doesn't exist",
                     self.name
                 ))
                 .set_kind(ErrorKind::Configuration);
@@ -742,7 +742,7 @@ impl Account {
 
     pub fn refresh(&mut self, mailbox_hash: MailboxHash) -> Result<()> {
         if !self.mailbox_entries.contains_key(&mailbox_hash) {
-            return Err(Error::new("Mailbox not found.").set_kind(ErrorKind::NotFound));
+            return Err(Error::new("Mailbox not found").set_kind(ErrorKind::NotFound));
         }
         if let Some(ref refresh_command) = self.settings.conf().refresh_command {
             let child = Command::new("sh")
@@ -943,7 +943,7 @@ impl Account {
         ] {
             if let Some(mailbox_hash) = mailbox {
                 if let Err(err) = self.save(bytes, *mailbox_hash, Some(flags.clone())) {
-                    log::error!("Could not save in '{}' mailbox: {}.", *mailbox_hash, err);
+                    log::error!("Could not save in '{}' mailbox: {}", *mailbox_hash, err);
                 } else {
                     saved_at = Some(*mailbox_hash);
                     break;
@@ -959,11 +959,11 @@ impl Account {
             let file = crate::types::File::create_temp_file(bytes, None, None, Some("eml"), false)?;
             log::trace!("message saved in {}", file.path().display());
             log::info!(
-                "Message was stored in {} so that you can restore it manually.",
+                "Message was stored in {} so that you can restore it manually",
                 file.path().display()
             );
             Err(Error::new(format!(
-                "Message was stored in {} so that you can restore it manually.",
+                "Message was stored in {} so that you can restore it manually",
                 file.path().display()
             ))
             .set_summary("Could not save in any mailbox"))
@@ -977,7 +977,7 @@ impl Account {
         flags: Option<(Flag, Vec<String>)>,
     ) -> Result<()> {
         if self.settings.account.read_only {
-            return Err(Error::new(format!("Account {} is read-only.", self.name)));
+            return Err(Error::new(format!("Account {} is read-only", self.name)));
         }
         let job = self
             .backend
@@ -1032,7 +1032,7 @@ impl Account {
                 }
                 let output = msmtp.wait().expect("Failed to wait on mailer");
                 if output.success() {
-                    log::trace!("Message sent.");
+                    log::trace!("Message sent");
                 } else {
                     let error_message = if let Some(exit_code) = output.code() {
                         format!(
@@ -1045,7 +1045,7 @@ impl Account {
                         )
                     };
                     log::error!("{}", error_message);
-                    return Err(Error::new(error_message).set_summary("Message not sent."));
+                    return Err(Error::new(error_message).set_summary("Message not sent"));
                 }
                 Ok(None)
             }
@@ -1084,8 +1084,8 @@ impl Account {
                     self.insert_job(handle.job_id, JobRequest::SendMessageBackground { handle });
                     return Ok(None);
                 }
-                Err(Error::new("Server does not support submission.")
-                    .set_summary("Message not sent."))
+                Err(Error::new("Server does not support submission")
+                    .set_summary("Message not sent"))
             }
         }
     }
@@ -1123,7 +1123,7 @@ impl Account {
                         }
                         let output = msmtp.wait().expect("Failed to wait on mailer");
                         if output.success() {
-                            log::trace!("Message sent.");
+                            log::trace!("Message sent");
                         } else {
                             let error_message = if let Some(exit_code) = output.code() {
                                 format!(
@@ -1137,7 +1137,7 @@ impl Account {
                                 )
                             };
                             log::error!("{}", error_message);
-                            return Err(Error::new(error_message).set_summary("Message not sent."));
+                            return Err(Error::new(error_message).set_summary("Message not sent"));
                         }
                         Ok(())
                     }
@@ -1158,8 +1158,8 @@ impl Account {
                             fut.await?;
                             return Ok(());
                         }
-                        Err(Error::new("Server does not support submission.")
-                            .set_summary("Message not sent."))
+                        Err(Error::new("Server does not support submission")
+                            .set_summary("Message not sent"))
                     }
                 }
             })
@@ -1188,7 +1188,7 @@ impl Account {
     /// offline/error to online.
     pub fn is_online(&mut self, force: bool) -> Result<()> {
         let (ret, wait) = match &mut self.is_online {
-            IsOnline::Uninit => (Err(Error::new("Attempting connection.")), None),
+            IsOnline::Uninit => (Err(Error::new("Attempting connection")), None),
             IsOnline::True if !force => return Ok(()),
             IsOnline::True => (Ok(()), None),
             IsOnline::Err {
@@ -1351,7 +1351,7 @@ impl Account {
                 ))
             };
 
-            Err(Error::new("Mailbox with that path not found.")
+            Err(Error::new("Mailbox with that path not found")
                 .set_details(details_msg)
                 .set_kind(ErrorKind::NotFound))
         }
@@ -1701,7 +1701,7 @@ impl Account {
                                 Ok(file) => {
                                     log::debug!("message saved in {}", file.path().display());
                                     log::info!(
-                                        "Message was stored in {} so that you can restore it manually.",
+                                        "Message was stored in {} so that you can restore it manually",
                                         file.path().display()
                                     );
                                     self.main_loop_handler.send(ThreadEvent::UIEvent(

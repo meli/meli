@@ -49,7 +49,7 @@ impl<'de> Deserialize<'de> for IndexStyle {
             }
             _ => Err(de::Error::custom(
                 "invalid `index_style` value, expected one of: \"plain\", \"threaded\", \
-                 \"compact\" or \"conversations\".",
+                 \"compact\" or \"conversations\"",
             )),
         }
     }
@@ -101,9 +101,9 @@ impl<'de> Deserialize<'de> for SearchBackend {
             auto if auto.eq_ignore_ascii_case("auto") => Ok(Self::Auto),
             _ => Err(de::Error::custom(if cfg!(feature = "sqlite3") {
                 "invalid `search_backend` value, expected one of: \"sqlite3\", \"sqlite\", \
-                 \"none\" or \"auto\"."
+                 \"none\" or \"auto\""
             } else {
-                "invalid `search_backend` value, expected one of: \"none\" or \"auto\"."
+                "invalid `search_backend` value, expected one of: \"none\" or \"auto\""
             })),
         }
     }
@@ -143,7 +143,7 @@ impl<'de> Deserialize<'de> for ThreadLayout {
             auto if auto.eq_ignore_ascii_case("auto") => Ok(Self::Auto),
             _ => Err(de::Error::custom(
                 "invalid `thread_layout` value, expected one of: \"vertical\", \"horizontal\" or \
-                 \"auto\".",
+                 \"auto\"",
             )),
         }
     }
@@ -206,7 +206,7 @@ impl<'de> Deserialize<'de> for NotificationEnable {
             v if v.eq_ignore_ascii_case("none") => Ok(Self::None),
             _ => Err(de::Error::custom(
                 "invalid `ui_notifications` value, expected one of: \"system_and_ui\", \"none\", \
-                 \"system_only\" or \"ui_only\".",
+                 \"system_only\" or \"ui_only\"",
             )),
         }
     }

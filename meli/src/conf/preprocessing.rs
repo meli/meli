@@ -97,7 +97,7 @@ impl Preprocessed {
                 let (_, Some(sub_path)) = include_directive().parse(line).map_err(|line| {
                     Error::new(format!(
                         "Malformed include directive in line {i} of file {file}: \
-                         {line}\nConfiguration uses the standard m4 macro include(\"filename\").",
+                         {line}\nConfiguration uses the standard m4 macro include(\"filename\")",
                         file = item.path.as_ref().display(),
                     ))
                     .set_related_path(Some(item.path.as_ref()))

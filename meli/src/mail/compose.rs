@@ -1025,7 +1025,7 @@ To: {}
                 Ok(sig) => Some(sig),
                 Err(err) => {
                     log::error!(
-                        "Could not open signature file {} for account `{}`: {err}.",
+                        "Could not open signature file {} for account `{}`: {err}",
                         path.display(),
                         context.accounts[&self.account_hash].name(),
                     );
@@ -1046,7 +1046,7 @@ To: {}
                         ) {
                             Err(err) => {
                                 log::error!(
-                                    "Could not execute signature command for account `{}`: {err}.",
+                                    "Could not execute signature command for account `{}`: {err}",
                                     context.accounts[&self.account_hash].name(),
                                 );
                                 None
@@ -2360,7 +2360,7 @@ impl Component for Composer {
                                     if let Ok(ref output) = output {
                                         if !output.stderr.is_empty() {
                                             log::warn!(
-                                                "Command stderr output: `{}`.",
+                                                "Command stderr output: `{}`",
                                                 String::from_utf8_lossy(&output.stderr)
                                             );
                                         }
