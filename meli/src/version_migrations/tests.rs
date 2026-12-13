@@ -36,7 +36,7 @@ fn test_version_migrations_version_map() {
         version_map.contains_key("0.8.9"),
         "Could not access Version identifier by &str key in version map"
     );
-    assert!(!version_map.contains_key("0.0.0"),);
+    assert!(!version_map.contains_key("0.0.0"));
     assert!(
         version_map.contains_key(&v0_8_8::V0_8_8_ID),
         "Could not access Version identifier by VersionIdentifier key in version map"

@@ -342,7 +342,7 @@ fn test_sqlite3_reindex() {
             .join("test_index.db")
     );
 
-    assert_eq!(list_xdg_data_home_dir_entries(), vec![db_path.clone()],);
+    assert_eq!(list_xdg_data_home_dir_entries(), vec![db_path.clone()]);
     log::info!("Ensure re-indexing for a second time does not trigger any errors...");
     perform_reindex(
         Arc::clone(&acc_name),
@@ -353,7 +353,7 @@ fn test_sqlite3_reindex() {
         .expect(DB_FILE_SHOULD_EXIST_ERR_MSG)
         .expect(DB_FILE_SHOULD_EXIST_ERR_MSG);
     assert_eq!(db_path, db_path_2);
-    assert_eq!(list_xdg_data_home_dir_entries(), vec![db_path],);
+    assert_eq!(list_xdg_data_home_dir_entries(), vec![db_path]);
 
     log::info!("Search for all envelopes, as a smoke test...");
     let search_results = perform_search(&acc_name, Query::Body(String::new()));

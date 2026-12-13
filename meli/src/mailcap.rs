@@ -632,7 +632,7 @@ impl<'a> Iterator for MailcapParser<'a> {
                 } else if token.starts_with("nametemplate=") {
                     ret.nametemplate = Some(parse_flag!("nametemplate="));
                 } else {
-                    log::warn!("unknown flag/setting {token:?}",);
+                    log::warn!("unknown flag/setting {token:?}");
                 }
             }
             return Some(Ok(ret));

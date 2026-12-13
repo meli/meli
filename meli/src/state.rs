@@ -490,7 +490,7 @@ impl State {
             let msg = format!(
                 "panic occurred{location}{payload}",
                 location = if let Some(location) = panic_info.location() {
-                    format!(" in file '{}' at line {}", location.file(), location.line(),)
+                    format!(" in file '{}' at line {}", location.file(), location.line())
                 } else {
                     String::new()
                 },

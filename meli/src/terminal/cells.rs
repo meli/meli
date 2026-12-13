@@ -688,7 +688,7 @@ impl CellBuffer {
 
         let (cols, rows) = grid_src.size();
         if src_x >= cols || src_y >= rows {
-            log::debug!("BUG: src area outside of grid_src in copy_area",);
+            log::debug!("BUG: src area outside of grid_src in copy_area");
             return dest.upper_left();
         }
 

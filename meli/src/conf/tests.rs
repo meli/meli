@@ -418,7 +418,7 @@ fn test_conf_tag_rename() {
         hash: TagHash(6222660804048278788),
     };
     assert_eq!(rename_map.get(&t), rename_map.get(&tagname));
-    assert_eq!(&rename_map[&TagHash(17165945850818254125,)], "trusted");
+    assert_eq!(&rename_map[&TagHash(17165945850818254125)], "trusted");
 }
 
 #[test]

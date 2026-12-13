@@ -1149,7 +1149,7 @@ impl Component for EnvelopeView {
                                 match handle.try_recv().map_err(Into::into) {
                                     Err(err) | Ok(Err(err)) => {
                                         succeeded = false;
-                                        log::error!("Could not decrypt encrypted message: {err}",);
+                                        log::error!("Could not decrypt encrypted message: {err}");
                                         *d = AttachmentDisplay::EncryptedFailed {
                                             inner: std::mem::replace(
                                                 inner,
@@ -1408,7 +1408,7 @@ impl Component for EnvelopeView {
                 if path.is_dir() {
                     let mut filename = self.mail.message_id().to_string().into();
                     crate::types::sanitize_filename(&mut filename);
-                    path.push(format!("{filename}.eml",));
+                    path.push(format!("{filename}.eml"));
                 }
                 match save_attachment(&path, &self.mail.bytes) {
                     Err(err) => {
