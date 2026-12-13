@@ -1540,6 +1540,20 @@ impl State {
                     command.get_args().collect::<Vec<_>>(),
                     self.context.current_dir,
                 );
+                let result_cb = result_cb.unwrap_or_else(|| {
+                    let program = command.get_program().to_owned();
+                    crate::types::ProcessResultFn(Box::new(move |res| {
+                        let Err(err) = res else {
+                            return None;
+                        };
+                        Some(Box::new(UIEvent::Notification {
+                            title: format!("Could not execute {program:?}").into(),
+                            body: None,
+                            kind: NotificationType::Error(err.kind),
+                            source: Some(err),
+                        }))
+                    }))
+                });
                 let content = if let Some(spawn_fn) = spawn {
                     // Kill input thread so that spawned command can be sole receiver of stdin
                     self.context.input_kill();

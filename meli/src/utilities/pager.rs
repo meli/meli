@@ -913,7 +913,7 @@ impl Component for Pager {
                                 Ok(child)
                             }
                         }))),
-                        result_cb: ProcessResultFn(Box::new(move |output| {
+                        result_cb: Some(ProcessResultFn(Box::new(move |output| {
                             if let Err(err) = output {
                                 Some(Box::new(UIEvent::Notification {
                                     title: format!("{command} exited with error").into(),
@@ -929,7 +929,7 @@ impl Component for Pager {
                                     kind: NotificationType::Info,
                                 }))
                             }
-                        })),
+                        }))),
                         temporary_files: vec![],
                     })));
                 return true;

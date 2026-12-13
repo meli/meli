@@ -329,7 +329,7 @@ impl MailcapEntry<'static> {
                         cmd
                     },
                     spawn: None,
-                    result_cb: ProcessResultFn(Box::new({
+                    result_cb: Some(ProcessResultFn(Box::new({
                         move |output| {
                             if output.is_err() {
                                 // If there are remaining tests for this entry candidate,
@@ -357,7 +357,7 @@ impl MailcapEntry<'static> {
                                 Ok(p) => Some(Box::new(UIEvent::ProcessRequest(Box::new(p)))),
                             }
                         }
-                    })),
+                    }))),
                     temporary_files,
                 });
             }
@@ -441,7 +441,7 @@ impl MailcapEntry<'_> {
                     }
                     Ok(child)
                 }))),
-                result_cb: ProcessResultFn(Box::new({
+                result_cb: Some(ProcessResultFn(Box::new({
                     let view_command = self.view_command.as_ref().to_owned();
                     let temporary_files = temporary_files.clone();
                     move |output| {
@@ -483,12 +483,12 @@ impl MailcapEntry<'_> {
                                         .write_all(&output.stdout)?;
                                     Ok(child)
                                 }))),
-                                result_cb: ProcessResultFn(Box::new(|_output| None)),
+                                result_cb: None,
                                 temporary_files,
                             },
                         ))))
                     }
-                })),
+                }))),
                 temporary_files,
             }
         } else if let Some(decoded_bytes) = decoded_bytes {
@@ -510,7 +510,7 @@ impl MailcapEntry<'_> {
                         .write_all(&decoded_bytes)?;
                     Ok(child)
                 }))),
-                result_cb: ProcessResultFn(Box::new(|_output| None)),
+                result_cb: None,
                 temporary_files,
             }
         } else {
@@ -525,7 +525,7 @@ impl MailcapEntry<'_> {
                     cmd
                 },
                 spawn: Some(SpawnInteractionFn::default()),
-                result_cb: ProcessResultFn(Box::new(|_output| None)),
+                result_cb: None,
                 temporary_files,
             }
         };
@@ -2241,7 +2241,7 @@ text/html; less; needsterminal;
                 owner: reply_owner,
                 mut command,
                 spawn: None,
-                result_cb,
+                result_cb: Some(result_cb),
                 temporary_files,
             } = process_request
             else {
@@ -2308,7 +2308,7 @@ text/html; less; needsterminal;
                 owner: reply_owner,
                 mut command,
                 spawn: None,
-                result_cb,
+                result_cb: Some(result_cb),
                 temporary_files,
             } = process_request
             else {

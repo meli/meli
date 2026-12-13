@@ -367,7 +367,7 @@ pub struct ProcessRequest {
     pub owner: Option<ComponentId>,
     pub command: std::process::Command,
     pub spawn: Option<SpawnInteractionFn>,
-    pub result_cb: ProcessResultFn,
+    pub result_cb: Option<ProcessResultFn>,
     pub temporary_files: Vec<Arc<File>>,
 }
 
@@ -527,12 +527,6 @@ declare_fn_newtype! {
 impl Default for SpawnInteractionFn {
     fn default() -> Self {
         Self(Box::new(Ok))
-    }
-}
-
-impl Default for ProcessResultFn {
-    fn default() -> Self {
-        Self(Box::new(|_| None))
     }
 }
 

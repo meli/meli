@@ -1483,12 +1483,12 @@ impl Component for EnvelopeView {
                             cmd
                         },
                         spawn: Some(Default::default()),
-                        result_cb: ProcessResultFn(Box::new(move |output| {
+                        result_cb: Some(ProcessResultFn(Box::new(move |output| {
                             if let Ok(ref output) = output {
                                 log::trace!("picker output:\n{output:?}");
                             }
                             Some(Box::new(EnvelopeViewMessage::FilePickerExit(a_i, output)))
-                        })),
+                        }))),
                         temporary_files: vec![],
                     })));
                 return true;
@@ -1538,9 +1538,9 @@ impl Component for EnvelopeView {
 
                             Ok(child)
                         }))),
-                        result_cb: ProcessResultFn(Box::new(|output| {
+                        result_cb: Some(ProcessResultFn(Box::new(|output| {
                             Some(Box::new(EnvelopeViewMessage::PipeAttachmentExit(output)))
-                        })),
+                        }))),
                         temporary_files: vec![],
                     })));
 

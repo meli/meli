@@ -677,7 +677,7 @@ impl Component for StatusBar {
                                     cmd
                                 },
                                 spawn: Some(Default::default()),
-                                result_cb: ProcessResultFn(Box::new({
+                                result_cb: Some(ProcessResultFn(Box::new({
                                     let f = f.clone();
                                     move |output| {
                                         if output.is_ok() {
@@ -694,7 +694,7 @@ impl Component for StatusBar {
                                             ))))
                                         }
                                     }
-                                })),
+                                }))),
                                 temporary_files: vec![f],
                             },
                         )));

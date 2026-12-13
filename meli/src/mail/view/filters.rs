@@ -48,7 +48,7 @@ use crate::{
     state::Context,
     terminal::{cells::CellBuffer, Area},
     try_recv_timeout,
-    types::{File, NotificationType, ProcessRequest, ProcessResultFn, StatusEvent, UIEvent},
+    types::{File, NotificationType, ProcessRequest, StatusEvent, UIEvent},
 };
 
 #[derive(Clone, Debug)]
@@ -920,20 +920,7 @@ impl ViewFilter {
                     cmd
                 },
                 spawn: None,
-                result_cb: ProcessResultFn(Box::new({
-                    move |output| {
-                        if let Err(err) = output {
-                            Some(Box::new(UIEvent::Notification {
-                                title: format!("{command} exited with error").into(),
-                                body: None,
-                                kind: NotificationType::Error(err.kind),
-                                source: Some(err),
-                            }))
-                        } else {
-                            None
-                        }
-                    }
-                })),
+                result_cb: None,
                 temporary_files: vec![],
             })));
         Ok(())

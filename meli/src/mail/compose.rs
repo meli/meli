@@ -2306,10 +2306,10 @@ impl Component for Composer {
                             cmd
                         },
                         spawn: Some(Default::default()),
-                        result_cb: ProcessResultFn(Box::new({
+                        result_cb: Some(ProcessResultFn(Box::new({
                             let f = f.clone();
                             |output| Some(Box::new(ComposerMessage::Editor(output.map(|_| f))))
-                        })),
+                        }))),
                         temporary_files: vec![f],
                     })));
                 return true;
@@ -2354,7 +2354,7 @@ impl Component for Composer {
                                 cmd
                             },
                             spawn: Some(Default::default()),
-                            result_cb: ProcessResultFn(Box::new({
+                            result_cb: Some(ProcessResultFn(Box::new({
                                 let f = f.clone();
                                 |output| {
                                     if let Ok(ref output) = output {
@@ -2369,7 +2369,7 @@ impl Component for Composer {
                                         output.map(|_| f),
                                     )))
                                 }
-                            })),
+                            }))),
                             temporary_files: vec![f],
                         })));
                     return true;
@@ -2429,9 +2429,9 @@ impl Component for Composer {
                                 cmd
                             },
                             spawn: Some(Default::default()),
-                            result_cb: ProcessResultFn(Box::new(|output| {
+                            result_cb: Some(ProcessResultFn(Box::new(|output| {
                                 Some(Box::new(ComposerMessage::FilePicker(output)))
-                            })),
+                            }))),
                             temporary_files: vec![],
                         })));
                     return true;
