@@ -339,7 +339,7 @@ pub fn tool(path: Option<PathBuf>, opt: ToolOpt) -> Result<()> {
                         ))
                         .unwrap()
                         .unwrap();
-                        futures::executor::block_on(timeout(None, conn.read_lines(&mut res, None)))
+                        futures::executor::block_on(timeout(None, conn.read_lines(&mut res)))
                             .unwrap()
                             .unwrap();
                         println!("\rC: {}", input.trim());

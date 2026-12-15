@@ -313,35 +313,27 @@ impl SmtpConnection {
                 }
 
                 if !matches!(server_conf.security, SmtpSecurity::Tls { .. }) {
-                    let pre_ehlo_extensions_reply = read_lines(
-                        &mut socket,
-                        &mut res,
-                        Some((ReplyCode::_220, &[])),
-                        &mut String::new(),
-                    )
-                    .await?;
-                    drop(pre_ehlo_extensions_reply);
+                    read_lines(&mut socket, &mut res, &mut String::new())
+                        .await
+                        .and_then(|reply| {
+                            check_expected_reply_code(reply, Some((ReplyCode::_220, &[])))
+                        })?;
                 }
                 if !matches!(server_conf.security, SmtpSecurity::Tls { .. }) {
                     socket.write_all(b"EHLO meli-email.org\r\n").await?;
                 }
                 if matches!(server_conf.security, SmtpSecurity::StartTLS { .. }) {
-                    let pre_tls_extensions_reply = read_lines(
-                        &mut socket,
-                        &mut res,
-                        Some((ReplyCode::_250, &[])),
-                        &mut String::new(),
-                    )
-                    .await?;
-                    drop(pre_tls_extensions_reply);
+                    read_lines(&mut socket, &mut res, &mut String::new())
+                        .await
+                        .and_then(|reply| {
+                            check_expected_reply_code(reply, Some((ReplyCode::_250, &[])))
+                        })?;
                     socket.write_all(b"STARTTLS\r\n").await?;
-                    let _post_starttls_extensions_reply = read_lines(
-                        &mut socket,
-                        &mut res,
-                        Some((ReplyCode::_220, &[])),
-                        &mut String::new(),
-                    )
-                    .await?;
+                    read_lines(&mut socket, &mut res, &mut String::new())
+                        .await
+                        .and_then(|reply| {
+                            check_expected_reply_code(reply, Some((ReplyCode::_220, &[])))
+                        })?;
                 }
 
                 let mut ret = {
@@ -357,14 +349,11 @@ impl SmtpConnection {
                     })?
                 };
                 if matches!(server_conf.security, SmtpSecurity::Tls { .. }) {
-                    let pre_ehlo_extensions_reply = read_lines(
-                        &mut ret,
-                        &mut res,
-                        Some((ReplyCode::_220, &[])),
-                        &mut String::new(),
-                    )
-                    .await?;
-                    drop(pre_ehlo_extensions_reply);
+                    read_lines(&mut ret, &mut res, &mut String::new())
+                        .await
+                        .and_then(|reply| {
+                            check_expected_reply_code(reply, Some((ReplyCode::_220, &[])))
+                        })?;
                 }
                 ret.write_all(b"EHLO meli-email.org\r\n").await?;
                 ret
@@ -380,13 +369,11 @@ impl SmtpConnection {
                     .with_id("smtp")
                 })?;
                 res.clear();
-                let reply = read_lines(
-                    &mut ret,
-                    &mut res,
-                    Some((ReplyCode::_220, &[])),
-                    &mut String::new(),
-                )
-                .await?;
+                let reply = read_lines(&mut ret, &mut res, &mut String::new())
+                    .await
+                    .and_then(|reply| {
+                        check_expected_reply_code(reply, Some((ReplyCode::_220, &[])))
+                    })?;
                 let code = reply.code;
                 let result: Result<ReplyCode> = reply.into();
                 result?;
@@ -414,8 +401,9 @@ impl SmtpConnection {
         let mut auth_oauthbearer_support = false;
         {
             let pre_auth_extensions_reply = ret
-                .read_lines(&mut res, Some((ReplyCode::_250, &[])))
-                .await?;
+                .read_lines(&mut res)
+                .await
+                .and_then(|reply| check_expected_reply_code(reply, Some((ReplyCode::_250, &[]))))?;
             for l in pre_auth_extensions_reply
                 .lines
                 .iter()
@@ -462,15 +450,21 @@ impl SmtpConnection {
                         .chain_err_summary(|| "password")?;
                     if auth_type.login {
                         ret.send_command(&[b"AUTH LOGIN"]).await?;
-                        ret.read_lines(&mut res, Some((ReplyCode::_334, &[])))
+                        ret.read_lines(&mut res)
                             .await
+                            .and_then(|reply| {
+                                check_expected_reply_code(reply, Some((ReplyCode::_334, &[])))
+                            })
                             .chain_err_kind(ErrorKind::Authentication)?;
                         let buf = base64.encode(&username);
                         ret.stream.write_all(buf.as_bytes()).await?;
                         ret.stream.write_all(b"\r\n").await?;
                         ret.stream.flush().await?;
-                        ret.read_lines(&mut res, Some((ReplyCode::_334, &[])))
+                        ret.read_lines(&mut res)
                             .await
+                            .and_then(|reply| {
+                                check_expected_reply_code(reply, Some((ReplyCode::_334, &[])))
+                            })
                             .chain_err_kind(ErrorKind::Authentication)?;
                         let buf = base64.encode(&password);
                         ret.stream.write_all(buf.as_bytes()).await?;
@@ -505,8 +499,11 @@ impl SmtpConnection {
                         ))
                         .set_kind(ErrorKind::Authentication));
                     }
-                    ret.read_lines(&mut res, Some((ReplyCode::_235, &[])))
+                    ret.read_lines(&mut res)
                         .await
+                        .and_then(|reply| {
+                            check_expected_reply_code(reply, Some((ReplyCode::_235, &[])))
+                        })
                         .chain_err_kind(ErrorKind::Authentication)?;
                     ret.send_command(&[b"EHLO meli-email.org"]).await?;
                 }
@@ -529,8 +526,11 @@ impl SmtpConnection {
                     // https://developers.google.com/gmail/imap/xoauth2-protocol#smtp_protocol_exchange
                     ret.send_command(&[b"AUTH XOAUTH2 ", password_token.as_bytes()])
                         .await?;
-                    ret.read_lines(&mut res, Some((ReplyCode::_235, &[])))
+                    ret.read_lines(&mut res)
                         .await
+                        .and_then(|reply| {
+                            check_expected_reply_code(reply, Some((ReplyCode::_235, &[])))
+                        })
                         .chain_err_kind(ErrorKind::Authentication)?;
                     ret.send_command(&[b"EHLO meli-email.org"]).await?;
                 }
@@ -554,16 +554,19 @@ impl SmtpConnection {
                     // https://developers.google.com/gmail/imap/xoauth2-protocol#smtp_protocol_exchange
                     ret.send_command(&[b"AUTH OAUTHBEARER ", token.as_bytes()])
                         .await?;
-                    ret.read_lines(&mut res, Some((ReplyCode::_235, &[])))
+                    ret.read_lines(&mut res)
                         .await
+                        .and_then(|reply| {
+                            check_expected_reply_code(reply, Some((ReplyCode::_235, &[])))
+                        })
                         .chain_err_kind(ErrorKind::Authentication)?;
                     ret.send_command(&[b"EHLO meli-email.org"]).await?;
                 }
             }
             {
-                let extensions_reply = ret
-                    .read_lines(&mut res, Some((ReplyCode::_250, &[])))
-                    .await?;
+                let extensions_reply = ret.read_lines(&mut res).await.and_then(|reply| {
+                    check_expected_reply_code(reply, Some((ReplyCode::_250, &[])))
+                })?;
                 ret.set_extension_support(extensions_reply);
             }
         }
@@ -598,18 +601,8 @@ impl SmtpConnection {
         _ = self.server_conf.extensions.validate();
     }
 
-    pub async fn read_lines<'r>(
-        &mut self,
-        ret: &'r mut String,
-        expected_reply_code: Option<(ReplyCode, &[ReplyCode])>,
-    ) -> Result<Reply<'r>> {
-        read_lines(
-            &mut self.stream,
-            ret,
-            expected_reply_code,
-            &mut self.read_buffer,
-        )
-        .await
+    pub async fn read_lines<'r>(&mut self, ret: &'r mut String) -> Result<Reply<'r>> {
+        read_lines(&mut self.stream, ret, &mut self.read_buffer).await
     }
 
     pub async fn send_command(&mut self, command: &[&[u8]]) -> Result<()> {
@@ -675,8 +668,11 @@ impl SmtpConnection {
         if self.server_conf.extensions.pipelining {
             pipelining_queue.push(Some((ReplyCode::_250, &[])));
         } else {
-            self.read_lines(&mut res, Some((ReplyCode::_250, &[])))
-                .await?;
+            let reply = self.read_lines(&mut res).await?;
+            if let Err(err) = check_expected_reply_code(reply, Some((ReplyCode::_250, &[]))) {
+                _ = self.send_command(&[b"RSET"]).await;
+                return Err(err);
+            }
         }
         // The second step in the procedure is the RCPT command. This step of the
         // procedure can be repeated any number of times. If accepted, the SMTP
@@ -715,8 +711,14 @@ impl SmtpConnection {
                     if self.server_conf.extensions.pipelining {
                         pipelining_queue.push(Some((ReplyCode::_250, &[ReplyCode::_251])));
                     } else {
-                        self.read_lines(&mut res, Some((ReplyCode::_250, &[ReplyCode::_251])))
-                            .await?;
+                        let reply = self.read_lines(&mut res).await?;
+                        if let Err(err) = check_expected_reply_code(
+                            reply,
+                            Some((ReplyCode::_250, &[ReplyCode::_251])),
+                        ) {
+                            _ = self.send_command(&[b"RSET"]).await;
+                            return Err(err);
+                        }
                     }
                 }};
             }
@@ -731,6 +733,20 @@ impl SmtpConnection {
             }
         }
 
+        // Client SMTP implementations that employ pipelining MUST check ALL statuses
+        // associated with each command in a group. For example, if none of
+        for expected_reply_code in pipelining_queue {
+            let reply = self.read_lines(&mut res).await?;
+            let reply = match check_expected_reply_code(reply, expected_reply_code) {
+                Ok(reply) => reply,
+                Err(err) => {
+                    _ = self.send_command(&[b"RSET"]).await;
+                    return Err(err);
+                }
+            };
+            pipelining_results.push(reply.into());
+        }
+
         // Since it has been a common source of errors, it is worth noting that spaces
         // are not permitted on either side of the colon following FROM in the
         // MAIL command or TO in the RCPT command. The syntax is exactly as
@@ -741,38 +757,24 @@ impl SmtpConnection {
             self.send_command(&[b"BDAT ", mail_length.as_bytes(), b" LAST"])
                 .await?;
             self.stream.write_all(mail.as_bytes()).await?;
-
-            // Client SMTP implementations that employ pipelining MUST check ALL statuses
-            // associated with each command in a group. For example, if none of
-            for expected_reply_code in pipelining_queue {
-                let reply = self.read_lines(&mut res, expected_reply_code).await?;
-                pipelining_results.push(reply.into());
-            }
         } else {
             // The third step in the procedure is the DATA command
             // (or some alternative specified in a service extension).
             // DATA `<CRLF>`
             self.send_command(&[b"DATA"]).await?;
-            // Client SMTP implementations that employ pipelining MUST check ALL statuses
-            // associated with each command in a group. For example, if none of
-            // the RCPT TO recipient addresses were accepted the client must
-            // then check the response to the DATA command -- the client
-            // cannot assume that the DATA command will be rejected just because none of the
-            // RCPT TO commands worked. If the DATA command was properly
-            // rejected the client SMTP can just issue RSET, but if the DATA
-            // command was accepted the client SMTP should send a single dot.
-            for expected_reply_code in pipelining_queue {
-                let reply = self.read_lines(&mut res, expected_reply_code).await?;
-                pipelining_results.push(reply.into());
-            }
 
             // If accepted, the SMTP server returns a 354 Intermediate reply and considers
             // all succeeding lines up to but not including the end of mail data
             // indicator to be the message text. When the end of text is
             // successfully received and stored, the SMTP-receiver sends a "250
             // OK" reply.
-            self.read_lines(&mut res, Some((ReplyCode::_354, &[])))
-                .await?;
+            {
+                let reply = self.read_lines(&mut res).await?;
+                if let Err(err) = check_expected_reply_code(reply, Some((ReplyCode::_354, &[]))) {
+                    _ = self.send_command(&[b"RSET"]).await;
+                    return Err(err);
+                }
+            }
 
             // Before sending a line of mail text, the SMTP client checks the first
             // character of the line.If it is a period, one additional period is
@@ -796,9 +798,10 @@ impl SmtpConnection {
         // The end of mail data indicator also confirms the mail transaction and tells
         // the SMTP server to now process the stored recipients and mail data.
         // If accepted, the SMTP server returns a "250 OK" reply.
-        let reply_code = self
-            .read_lines(
-                &mut res,
+        let reply_code = {
+            let reply = self.read_lines(&mut res).await?;
+            let reply = match check_expected_reply_code(
+                reply,
                 Some((
                     ReplyCode::_250,
                     if self.server_conf.extensions.prdr {
@@ -807,9 +810,15 @@ impl SmtpConnection {
                         &[]
                     },
                 )),
-            )
-            .await?
-            .code;
+            ) {
+                Ok(reply) => reply,
+                Err(err) => {
+                    _ = self.send_command(&[b"RSET"]).await;
+                    return Err(err);
+                }
+            };
+            reply.code
+        };
         // PRDR extension only:
         if reply_code == ReplyCode::_353 {
             // Read one line for each accepted recipient.
@@ -817,7 +826,7 @@ impl SmtpConnection {
                 if pipe_result.is_err() {
                     continue;
                 }
-                prdr_results.push(self.read_lines(&mut res, None).await?.into());
+                prdr_results.push(self.read_lines(&mut res).await?.into());
             }
         }
         Ok(())
@@ -1093,7 +1102,6 @@ impl<'s> Reply<'s> {
 async fn read_lines<'r>(
     _self: &mut (impl futures::io::AsyncRead + std::marker::Unpin + Send),
     ret: &'r mut String,
-    expected_reply_code: Option<(ReplyCode, &[ReplyCode])>,
     buffer: &mut String,
 ) -> Result<Reply<'r>> {
     let mut buf: [u8; 1024] = [0; 1024];
@@ -1159,6 +1167,13 @@ async fn read_lines<'r>(
     }
     let code = ReplyCode::try_from(&ret[..3])?;
     let reply = Reply::new(ret, code);
+    Ok(reply)
+}
+
+fn check_expected_reply_code<'r>(
+    reply: Reply<'r>,
+    expected_reply_code: Option<(ReplyCode, &[ReplyCode])>,
+) -> Result<Reply<'r>> {
     if expected_reply_code
         .map(|(exp, exp_list)| exp != reply.code && !exp_list.contains(&reply.code))
         .unwrap_or(false)

@@ -549,6 +549,15 @@ pub mod server {
                         "MAIL" | "RCPT" | "DATA\r\n" => {
                             write_reply_code(&mut tcp_stream, ReplyCode::_530).await?;
                         }
+                        "RSET\r\n" => {
+                            state
+                                .lock()
+                                .unwrap()
+                                .messages
+                                .retain(|(_, message)| matches!(message, Message::Helo));
+
+                            write_reply_code(&mut tcp_stream, ReplyCode::_250).await?;
+                        }
                         other => panic!("Unexpected cmd: {other} {rest:?}"),
                     }
                 }
@@ -630,13 +639,31 @@ pub mod server {
                                 break 'command_loop;
                             }
                         }
+                        "RSET\r\n" => {
+                            state
+                                .lock()
+                                .unwrap()
+                                .messages
+                                .retain(|(_, message)| matches!(message, Message::Helo));
+
+                            write_reply_code(&mut tcp_stream, ReplyCode::_250).await?;
+                        }
                         other => panic!("Unexpected cmd: {other} {rest:?}"),
                     }
                 }
-                let mut data_buf = vec![0; 64 * 1024];
-                let mut data_cursor = 0;
                 'data_loop: loop {
-                    let read_bytes = match tcp_stream.read(&mut data_buf[data_cursor..]).await {
+                    if let Some(end) = buf[buf_start..buf_end].find(b"\r\n.\r\n") {
+                        let end = end + buf_start;
+                        let input = String::from_utf8_lossy(&buf[buf_start..end]);
+                        log::debug!("received DATA: {input:?}");
+                        state.lock().unwrap().data(&buf[buf_start..end]).unwrap();
+                        buf_start += buf[buf_start..buf_end].len() + b"\r\n.\r\n".len();
+                        buf_end = buf_end.max(buf_start);
+                        let reply_code = state.lock().unwrap().data_end();
+                        write_reply_code(&mut tcp_stream, reply_code).await.unwrap();
+                        break 'data_loop;
+                    }
+                    let read_bytes = match tcp_stream.read(&mut buf[buf_end..]).await {
                         Ok(b) => b,
                         Err(err) => {
                             log::error!("'data_loop: {err}");
@@ -647,20 +674,7 @@ pub mod server {
                         log::error!("read 0 bytes in DATA loop, exiting.");
                         return Ok(());
                     }
-                    if !data_buf[..(data_cursor + read_bytes)].ends_with(b"\r\n.\r\n") {
-                        data_cursor += read_bytes;
-                        continue 'data_loop;
-                    }
-                    let input = String::from_utf8_lossy(&data_buf[..(data_cursor + read_bytes)]);
-                    log::debug!("received DATA: {input:?}");
-                    state
-                        .lock()
-                        .unwrap()
-                        .data(&data_buf[..(data_cursor + read_bytes)])
-                        .unwrap();
-                    let reply_code = state.lock().unwrap().data_end();
-                    write_reply_code(&mut tcp_stream, reply_code).await.unwrap();
-                    break 'data_loop;
+                    buf_end += read_bytes;
                 }
             }
             Ok(())
@@ -719,16 +733,15 @@ pub mod server {
                         match event {
                             ServerEvent::Quit => {
                                 log::debug!("waiting on {} stream handles", streams.len());
-                                for (i, handle) in &streams {
+                                for (i, handle) in streams {
                                     if handle.sender.unbounded_send(StreamEvent::Quit).is_err() {
                                         log::warn!(
                                             "Did not send event {event:?} to stream {i} because \
                                              it disconnected"
                                         );
+                                    } else {
+                                        handle.join_handle.join().unwrap();
                                     }
-                                }
-                                for (_, handle) in streams {
-                                    handle.join_handle.join().unwrap();
                                 }
                                 return Ok(());
                             }
