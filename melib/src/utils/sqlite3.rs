@@ -28,7 +28,10 @@ use std::{
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput};
 pub use rusqlite::{self, config::DbConfig, params, Connection};
 
-use crate::{email::Envelope, error::*};
+use crate::{
+    email::{Envelope, EnvelopeHash},
+    error::*,
+};
 
 /// A description for creating, opening and handling application databases.
 #[derive(Clone, Debug)]
@@ -242,5 +245,11 @@ impl FromSql for Envelope {
         let b: Vec<u8> = FromSql::column_result(value)?;
 
         serde_json::from_slice(&b).map_err(|e| FromSqlError::Other(Box::new(e)))
+    }
+}
+
+impl From<EnvelopeHash> for rusqlite::types::Value {
+    fn from(env_hash: EnvelopeHash) -> Self {
+        (env_hash.0 as i64).into()
     }
 }

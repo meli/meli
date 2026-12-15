@@ -84,12 +84,6 @@ const DB_DESCRIPTION: DatabaseDescription = DatabaseDescription {
     version: 5,
 };
 
-impl From<EnvelopeHash> for Value {
-    fn from(env_hash: EnvelopeHash) -> Self {
-        (env_hash.0 as i64).into()
-    }
-}
-
 impl ToSql for ModSequence {
     fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
         Ok(ToSqlOutput::from(self.0.get() as i64))
