@@ -63,32 +63,143 @@ pub fn save_attachment(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub fn desktop_exec_to_command(command: &str, path: String, is_url: bool) -> String {
-    /* Purge unused field codes */
-    let command = command
-        .replace("%i", "")
-        .replace("%c", "")
-        .replace("%k", "");
-    if command.contains("%f") {
-        command.replacen("%f", &path.replace(' ', "\\ "), 1)
-    } else if command.contains("%F") {
-        command.replacen("%F", &path.replace(' ', "\\ "), 1)
-    } else if command.contains("%u") || command.contains("%U") {
-        let from_pattern = if command.contains("%u") { "%u" } else { "%U" };
-        if is_url {
-            command.replacen(from_pattern, &path, 1)
-        } else {
-            command.replacen(
-                from_pattern,
-                &format!("file://{path}").replace(' ', "\\ "),
-                1,
-            )
-        }
-    } else if is_url {
-        format!("{command} {path}")
-    } else {
-        format!("{} {}", command, path.replace(' ', "\\ "))
+/// <https://specifications.freedesktop.org/desktop-entry/latest-single/#exec-variables>
+pub fn desktop_exec_to_command(
+    command: &str,
+    path: String,
+    is_url: bool,
+) -> Result<(String, Vec<String>)> {
+    enum Lexeme<'s> {
+        Raw { value: &'s str },
+        Quoted { value: &'s str },
     }
+
+    impl<'s> Lexeme<'s> {
+        fn unquoted(self) -> Cow<'s, str> {
+            const ESCAPED: &[(&str, &str)] =
+                &[("\\\"", "\""), ("\\`", "`"), ("\\$", "$"), ("\\\\", "\\")];
+
+            match self {
+                Self::Raw { value } => Cow::Borrowed(value),
+                Self::Quoted { value } if ESCAPED.iter().all(|(esc, _)| !value.contains(esc)) => {
+                    Cow::Borrowed(value)
+                }
+                Self::Quoted { value } => {
+                    let mut value = value.to_string();
+                    for (esc, raw) in ESCAPED {
+                        if value.contains(esc) {
+                            value = value.replace(esc, raw);
+                        }
+                    }
+                    Cow::Owned(value)
+                }
+            }
+        }
+    }
+
+    enum State {
+        Initial { start: usize },
+        Separator,
+        InsideQuote { start: usize },
+    }
+
+    let mut tokens = vec![];
+    let mut state = State::Separator;
+
+    let mut cursor = 0;
+    while !command[cursor..].is_empty() {
+        if command[cursor..].starts_with('"') {
+            match state {
+                State::Separator => {
+                    state = State::InsideQuote { start: cursor + 1 };
+                }
+                State::Initial { .. } => {
+                    return Err(Error::new("Invalid command: stray double quote character"))
+                }
+                State::InsideQuote { start } => {
+                    tokens.push(Lexeme::Quoted {
+                        value: &command[start..cursor],
+                    });
+                    state = State::Separator;
+                }
+            }
+        } else if command[cursor..].starts_with("\\\"") {
+            match state {
+                State::Separator | State::Initial { .. } => {
+                    return Err(Error::new("Invalid command: stray double quote character"))
+                }
+                State::InsideQuote { .. } => {
+                    cursor += 2;
+                }
+            }
+            continue;
+        } else if command[cursor..].starts_with(' ') {
+            match state {
+                State::Initial { start } => {
+                    tokens.push(Lexeme::Raw {
+                        value: &command[start..cursor],
+                    });
+                    state = State::Separator;
+                }
+                State::Separator => {}
+                State::InsideQuote { .. } => {}
+            }
+        } else if matches!(state, State::Separator) {
+            state = State::Initial { start: cursor };
+        }
+        cursor += 1;
+    }
+    match state {
+        State::Initial { start } => {
+            tokens.push(Lexeme::Raw {
+                value: &command[start..cursor],
+            });
+        }
+        State::Separator => {}
+        State::InsideQuote { .. } => {
+            return Err(Error::new("Invalid command: unterminated quotes"))
+        }
+    }
+
+    let mut output = vec![];
+    for token in tokens {
+        let value = token.unquoted();
+        if value.contains('%') {
+            let mut value = value.to_string();
+            for deprecated in ["%d", "%D", "%n", "%N", "%v", "%m"] {
+                value = value.replace(deprecated, "");
+            }
+            if value.contains("%f") {
+                value = value.replace("%f", &path);
+            }
+            if value.contains("%F") {
+                value = value.replace("%F", &path);
+            }
+            if value.contains("%u") {
+                if is_url {
+                    value = value.replace("%u", &path);
+                } else {
+                    value = value.replace("%u", &format!("file://{path}"));
+                }
+            }
+            if value.contains("%U") {
+                if is_url {
+                    value = value.replace("%U", &path);
+                } else {
+                    value = value.replace("%U", &format!("file://{path}"));
+                }
+            }
+            output.push(value);
+        } else {
+            output.push(value.to_string());
+        }
+    }
+    if output.is_empty() {
+        return Err(Error::new("Invalid command: empty"));
+    }
+    let executable = output.remove(0);
+
+    Ok((executable, output))
 }
 
 pub fn handle_mailing_list_action(
@@ -330,36 +441,79 @@ mod tests {
     #[test]
     fn test_desktop_exec() {
         assert_eq!(
-            "ristretto /tmp/file".to_string(),
-            desktop_exec_to_command("ristretto %F", "/tmp/file".to_string(), false)
+            desktop_exec_to_command("ristretto %F", "/tmp/file".to_string(), false).unwrap(),
+            ("ristretto".to_string(), vec!["/tmp/file".to_string()]),
         );
         assert_eq!(
-            "/usr/lib/firefox-esr/firefox-esr file:///tmp/file".to_string(),
             desktop_exec_to_command(
                 "/usr/lib/firefox-esr/firefox-esr %u",
                 "/tmp/file".to_string(),
                 false
             )
+            .unwrap(),
+            (
+                "/usr/lib/firefox-esr/firefox-esr".to_string(),
+                vec!["file:///tmp/file".to_string()]
+            ),
         );
         assert_eq!(
-            "/usr/lib/firefox-esr/firefox-esr www.example.com".to_string(),
             desktop_exec_to_command(
                 "/usr/lib/firefox-esr/firefox-esr %u",
                 "www.example.com".to_string(),
                 true
             )
+            .unwrap(),
+            (
+                "/usr/lib/firefox-esr/firefox-esr".to_string(),
+                vec!["www.example.com".to_string()]
+            ),
         );
         assert_eq!(
-            "/usr/bin/vlc --started-from-file www.example.com".to_string(),
             desktop_exec_to_command(
                 "/usr/bin/vlc --started-from-file %U",
                 "www.example.com".to_string(),
                 true
             )
+            .unwrap(),
+            (
+                "/usr/bin/vlc".to_string(),
+                vec![
+                    "--started-from-file".to_string(),
+                    "www.example.com".to_string()
+                ]
+            ),
         );
         assert_eq!(
-            "zathura --fork file:///tmp/file".to_string(),
             desktop_exec_to_command("zathura --fork %U", "file:///tmp/file".to_string(), true)
+                .unwrap(),
+            (
+                "zathura".to_string(),
+                vec!["--fork".to_string(), "file:///tmp/file".to_string()]
+            ),
+        );
+        assert_eq!(
+            &desktop_exec_to_command("rist\"restto", "/tmp/file".to_string(), false)
+                .unwrap_err()
+                .to_string(),
+            "Invalid command: stray double quote character"
+        );
+        assert_eq!(
+            &desktop_exec_to_command("rist \\\"restto", "/tmp/file".to_string(), false)
+                .unwrap_err()
+                .to_string(),
+            "Invalid command: stray double quote character"
+        );
+        assert_eq!(
+            &desktop_exec_to_command("\"foo ", "/tmp/file".to_string(), false)
+                .unwrap_err()
+                .to_string(),
+            "Invalid command: unterminated quotes"
+        );
+        assert_eq!(
+            &desktop_exec_to_command("", "/tmp/file".to_string(), false)
+                .unwrap_err()
+                .to_string(),
+            "Invalid command: empty"
         );
     }
 }

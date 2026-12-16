@@ -1597,31 +1597,35 @@ impl Component for EnvelopeView {
                             let filename = attachment.filename();
                             let command = query_default_app(&attachment_type).ok().map(Cow::Owned);
                             let command = if cfg!(target_os = "macos") {
-                                command.or(Some(Cow::Borrowed("open")))
+                                command.or(Some(Cow::Borrowed("open %f")))
                             } else if cfg!(target_os = "linux") {
-                                command.or(Some(Cow::Borrowed("xdg-open")))
+                                command.or(Some(Cow::Borrowed("xdg-open %f")))
                             } else {
                                 command
                             };
                             if let Some(command) = command {
-                                match context.create_temp_file(
-                                    &attachment.decode(self.view_settings.charset.into()),
-                                    filename.as_deref(),
-                                    None,
-                                    None,
-                                ) {
-                                    Ok(f) => {
+                                match context
+                                    .create_temp_file(
+                                        &attachment.decode(self.view_settings.charset.into()),
+                                        filename.as_deref(),
+                                        None,
+                                        None,
+                                    )
+                                    .and_then(|f| {
+                                        let exec_cmd = desktop_exec_to_command(
+                                            &command,
+                                            f.path().display().to_string(),
+                                            false,
+                                        )?;
+                                        Ok((f, exec_cmd))
+                                    }) {
+                                    Ok((f, (exec, args))) => {
                                         context.replies.push_back(UIEvent::ProcessRequest(
                                             Box::new(ProcessRequest {
                                                 owner: Some(self.id),
                                                 command: {
-                                                    let exec_cmd = desktop_exec_to_command(
-                                                        &command,
-                                                        f.path().display().to_string(),
-                                                        false,
-                                                    );
-                                                    let mut cmd = Command::new("sh");
-                                                    cmd.args(["-c", &exec_cmd])
+                                                    let mut cmd = Command::new(exec);
+                                                    cmd.args(args)
                                                         .stdin(Stdio::piped())
                                                         .stdout(Stdio::piped())
                                                         .stderr(Stdio::piped());

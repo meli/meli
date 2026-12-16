@@ -878,12 +878,12 @@ impl ViewFilter {
             .pager
             .html_open
             .as_ref()
-            .map(|s| Cow::Owned(s.to_string()))
+            .map(|s| Cow::Owned(format!("{s} %f")))
             .or_else(|| query_default_app("text/html").ok().map(Cow::Owned));
         let command = if cfg!(target_os = "macos") {
-            command.or(Some(Cow::Borrowed("open")))
+            command.or(Some(Cow::Borrowed("open %f")))
         } else if cfg!(target_os = "linux") {
-            command.or(Some(Cow::Borrowed("xdg-open")))
+            command.or(Some(Cow::Borrowed("xdg-open %f")))
         } else {
             command
         };
@@ -906,15 +906,16 @@ impl ViewFilter {
             Cow::Owned(unfiltered)
         };
         let p = context.create_temp_file(unfiltered.as_ref(), None, None, Some("html"))?;
-        let exec_cmd = desktop_exec_to_command(&command, p.path().display().to_string(), false);
+        let (exec, args) =
+            desktop_exec_to_command(&command, p.path().display().to_string(), false)?;
         temporary_files.push(p);
         context
             .replies
             .push_back(UIEvent::ProcessRequest(Box::new(ProcessRequest {
                 owner: Some(self.id),
                 command: {
-                    let mut cmd = Command::new("sh");
-                    cmd.args(["-c", &exec_cmd])
+                    let mut cmd = Command::new(exec);
+                    cmd.args(args)
                         .stdin(Stdio::piped())
                         .stdout(Stdio::piped())
                         .stderr(Stdio::piped());
