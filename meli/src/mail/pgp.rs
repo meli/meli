@@ -803,7 +803,7 @@ impl<'a> PGPBackend for PGPBackendInstance<'a> {
 }
 
 #[cfg(all(feature = "gpgme", test))]
-mod tests {
+pub mod tests {
     // NOTE: debug stuff with `GPGME_DEBUG=9:/tmp/mygpgme.log` etc.
 
     use std::{
@@ -814,19 +814,26 @@ mod tests {
 
     use melib::{
         email::{
+            attachment_types::ContentType,
+            attachments::{Attachment, AttachmentBuilder},
             compose::Draft,
-            pgp::{Summary, Validity},
+            pgp::{
+                Key, PGPBackend as _, Recipient, Signature, SignaturesMetadata, Summary, Validity,
+            },
             Mail,
         },
         gpgme::{EngineInfo, Protocol},
         utils::logging::{LogLevel, Logger},
     };
 
-    use super::*;
+    use crate::{
+        conf::pgp::{PGPBackendCLI, PGPBackendChoice},
+        mail::pgp::{decrypt, encrypt_filter, sign_filter, signatures_into_error, verify},
+    };
 
     // Keys generated with <https://github.com/epilys/gen-rfc9500-gpg-keys>
 
-    const PUBKEY: &[u8] = br"-----BEGIN PGP PUBLIC KEY BLOCK-----
+    pub const PUBKEY: &[u8] = br"-----BEGIN PGP PUBLIC KEY BLOCK-----
 
 xsBNBAAAAAABCACw+egZQ6eumJKq3hfKfED4dE/tL4FI5sjqont9ABVI+1GSqyi1
 bFBgsRjM0THllIdMbKmJtWwnKW8J+5OgNN8y6Xxv8JmM/Y5vQt2lis0fqXmG8UTz
@@ -855,7 +862,7 @@ SQ==
 -----END PGP PUBLIC KEY BLOCK-----
 ";
 
-    const PRIVKEY: &[u8] = br"-----BEGIN PGP PRIVATE KEY BLOCK-----
+    pub const PRIVKEY: &[u8] = br"-----BEGIN PGP PRIVATE KEY BLOCK-----
 
 xcLYBAAAAAABCACw+egZQ6eumJKq3hfKfED4dE/tL4FI5sjqont9ABVI+1GSqyi1
 bFBgsRjM0THllIdMbKmJtWwnKW8J+5OgNN8y6Xxv8JmM/Y5vQt2lis0fqXmG8UTz
@@ -905,9 +912,7 @@ iy22S9oOhvpIcPXS/GjgUQMrImZNsmCwx4kiQ9Dex7Xs+hKkp1+siM9P2XS5iiDm
         gpgme_ctx: melib::gpgme::Context,
     }
 
-    fn setup() -> Option<GpgTest> {
-        let _logger = Logger::new_with(LogLevel::TRACE, true);
-        let tempdir = tempfile::tempdir().unwrap();
+    pub fn setup_gpgme_ctx(tempdir: &tempfile::TempDir) -> Option<melib::gpgme::Context> {
         {
             #[allow(unused_unsafe)]
             unsafe {
@@ -927,7 +932,6 @@ iy22S9oOhvpIcPXS/GjgUQMrImZNsmCwx4kiQ9Dex7Xs+hKkp1+siM9P2XS5iiDm
                 std::env::set_var("GPG_AGENT_INFO", "");
             }
         }
-
         let mut gpgme_ctx = match melib::gpgme::Context::new() {
             Ok(v) => v,
             Err(err) if err.kind.is_not_found() => {
@@ -977,6 +981,13 @@ iy22S9oOhvpIcPXS/GjgUQMrImZNsmCwx4kiQ9Dex7Xs+hKkp1+siM9P2XS5iiDm
             "new_engine_info was expected to have temp dir as home_dir but has: {:#?}",
             new_engine_info[0].home_dir
         );
+        Some(gpgme_ctx)
+    }
+
+    fn setup() -> Option<GpgTest> {
+        let _logger = Logger::new_with(LogLevel::TRACE, true);
+        let tempdir = tempfile::tempdir().unwrap();
+        let gpgme_ctx = setup_gpgme_ctx(&tempdir)?;
         Some(GpgTest {
             _logger,
             tempdir,
