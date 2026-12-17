@@ -58,8 +58,7 @@ pub enum FilterOutputMetadata {
 }
 
 pub struct FilterOutput {
-    attachment: Attachment,
-    raw: Vec<u8>,
+    attachment_raw: Option<(Attachment, Vec<u8>)>,
     notice: Option<Cow<'static, str>>,
     metadata: Option<FilterOutputMetadata>,
 }
@@ -71,6 +70,7 @@ pub enum ViewFilterContent {
         job_id: JobId,
         job_handle: JoinHandle<FilterResult>,
         view_settings: ViewSettings,
+        fallback: Option<Box<Self>>,
     },
     Error {
         inner: Error,
@@ -114,6 +114,20 @@ impl ViewFilterContent {
         };
         *metadata = val;
     }
+
+    fn inc_index(mut self, offset: usize) -> Self {
+        if let Self::InlineAttachments { parts, .. } = &mut self {
+            let mut stack = vec![];
+            stack.extend(parts);
+            while let Some(vf) = stack.pop() {
+                vf.index += offset;
+                if let Self::InlineAttachments { parts, .. } = &mut vf.body_text {
+                    stack.extend(parts);
+                }
+            }
+        }
+        self
+    }
 }
 
 impl std::fmt::Debug for ViewFilterContent {
@@ -123,10 +137,12 @@ impl std::fmt::Debug for ViewFilterContent {
             Running {
                 ref job_id,
                 job_handle: _,
+                fallback,
                 view_settings: _,
             } => fmt
                 .debug_struct(stringify!(ViewFilterContent::Running))
                 .field("job_id", &job_id)
+                .field("fallback", &fallback.is_some())
                 .finish(),
             Error { ref inner } => fmt
                 .debug_struct(stringify!(ViewFilterContent::Error))
@@ -155,8 +171,10 @@ impl std::fmt::Debug for ViewFilterContent {
 }
 
 pub struct ViewFilter {
+    pub index: usize,
     pub filter_invocation: Option<String>,
     pub content_type: ContentType,
+    pub unfiltered_content_type: Option<ContentType>,
     pub headers: Vec<(HeaderName, String)>,
     pub notice: Option<Cow<'static, str>>,
     /// Size of viewed attachment in bytes.
@@ -171,8 +189,13 @@ pub struct ViewFilter {
 impl std::fmt::Debug for ViewFilter {
     fn fmt(&self, fmt: &mut std::fmt::Formatter) -> std::fmt::Result {
         fmt.debug_struct(melib::identify!(ViewFilter))
+            .field("index", &self.index)
             .field("filter_invocation", &self.filter_invocation)
-            .field("content_type", &self.content_type)
+            .field("content_type", &self.content_type.to_string())
+            .field(
+                "unfiltered_content_type",
+                &self.unfiltered_content_type.as_ref().map(|c| c.to_string()),
+            )
             .field("headers", &self.headers)
             .field("cids", &self.cids)
             .field("notice", &self.notice)
@@ -189,7 +212,13 @@ impl std::fmt::Display for ViewFilter {
         if let Some(f) = self.filter_invocation.as_deref() {
             write!(fmt, "{f}")
         } else {
-            write!(fmt, "{}", self.content_type)
+            write!(
+                fmt,
+                "{}",
+                self.unfiltered_content_type
+                    .as_ref()
+                    .unwrap_or(&self.content_type)
+            )
         }
     }
 }
@@ -202,7 +231,7 @@ impl ViewFilter {
         path: AttachmentPath,
         view_settings: &ViewSettings,
         context: &Context,
-    ) -> Result<Self> {
+    ) -> Self {
         fn run(cmd: &str, args: &[&str], bytes: &[u8]) -> Result<String> {
             let mut html_filter = Command::new(cmd)
                 .args(args)
@@ -224,17 +253,31 @@ impl ViewFilter {
             )
             .into())
         }
-        let mut parent = None;
-        let body = {
+        let mut parent_parts = vec![];
+        let mut index = 0;
+        let att = {
+            let mut stack = vec![];
             let mut cursor = main;
             for i in &path {
-                parent = Some(cursor);
+                index += (*i).saturating_sub(1).max(1);
+                if let ContentType::Multipart {
+                    kind: MultipartType::Related,
+                    ref parts,
+                    ..
+                } = cursor.content_type
+                {
+                    parent_parts.extend(parts);
+                }
+                stack.extend(cursor.parts().iter().take(*i));
+                while let Some(att) = stack.pop() {
+                    index += 1;
+                    stack.extend(att.parts());
+                }
                 cursor = &cursor.parts()[*i];
             }
             cursor
         };
 
-        let att = body;
         let settings = &context.settings;
         let (filter_invocation, cmd, args): (
             Cow<'static, str>,
@@ -255,33 +298,22 @@ impl ViewFilter {
         };
         let bytes: Vec<u8> = att.decode(view_settings.charset.into());
         let mut cids = HashMap::default();
-        if let Some(parent) = parent {
-            if let ContentType::Multipart {
-                kind: MultipartType::Related,
-                ref parts,
-                ..
-            } = parent.content_type
-            {
-                for p in parts {
-                    if let Some(cid) = p.content_id() {
-                        let cid = format!("cid:{cid}");
-                        if bytes.contains_subsequence(&cid) {
-                            cids.insert(
-                                cid,
-                                (
-                                    p.filename().map(|c| {
-                                        percent_encoding::utf8_percent_encode(
-                                            c.as_ref(),
-                                            percent_encoding::RESERVED,
-                                        )
-                                        .to_string()
-                                    }),
-                                    p.decode(view_settings.charset.into()),
-                                ),
-                            );
-                        }
-                    }
-                }
+        for p in parent_parts {
+            if let Some(cid) = p.content_id() {
+                let cid = format!("cid:{cid}");
+                cids.insert(
+                    cid,
+                    (
+                        p.filename().map(|c| {
+                            percent_encoding::utf8_percent_encode(
+                                c.as_ref(),
+                                percent_encoding::RESERVED,
+                            )
+                            .to_string()
+                        }),
+                        p.decode(view_settings.charset.into()),
+                    ),
+                );
             }
         }
 
@@ -308,8 +340,7 @@ impl ViewFilter {
                     let mut att = AttachmentBuilder::default();
                     att.set_raw(body_text.into_bytes()).set_body_to_raw();
                     Ok(FilterOutput {
-                        attachment: att.build(),
-                        raw: bytes,
+                        attachment_raw: Some((att.build(), bytes)),
                         notice: Some(
                             format!(
                                 "Text piped through `{filter_invocation}` Press \
@@ -328,8 +359,10 @@ impl ViewFilter {
             IsAsync::Blocking,
         );
         let mut retval = Self {
+            index,
             filter_invocation: Some(filter_invocation.to_string()),
             content_type: att.content_type.clone(),
+            unfiltered_content_type: None,
             size: att.size(),
             notice: None,
             headers: vec![],
@@ -343,20 +376,22 @@ impl ViewFilter {
             retval.body_text = ViewFilterContent::Running {
                 job_id: job_handle.job_id,
                 job_handle,
+                fallback: None,
                 view_settings: view_settings.clone(),
             };
             retval.event_handler = Some(Self::html_process_event);
             retval.process_job_result(Ok(job_result), view_settings, context);
-            return Ok(retval);
+            return retval;
         }
-        Ok(Self {
+        Self {
             body_text: ViewFilterContent::Running {
                 job_id: job_handle.job_id,
                 job_handle,
+                fallback: None,
                 view_settings: view_settings.clone(),
             },
             ..retval
-        })
+        }
     }
 
     pub fn new_attachment(
@@ -364,14 +399,50 @@ impl ViewFilter {
         path: AttachmentPath,
         view_settings: &ViewSettings,
         context: &Context,
-    ) -> Result<Self> {
+    ) -> Self {
+        let mut parent_parts = vec![];
+        let mut index = 0;
         let att = {
+            let mut stack = vec![];
             let mut cursor = main;
             for i in &path {
+                index += (*i).saturating_sub(1).max(1);
+                if let ContentType::Multipart {
+                    kind: MultipartType::Related,
+                    ref parts,
+                    ..
+                } = cursor.content_type
+                {
+                    parent_parts.extend(parts);
+                }
+                stack.extend(cursor.parts().iter().take(*i));
+                while let Some(att) = stack.pop() {
+                    index += 1;
+                    stack.extend(att.parts());
+                }
                 cursor = &cursor.parts()[*i];
             }
             cursor
         };
+        let mut cids = HashMap::default();
+        for p in parent_parts {
+            if let Some(cid) = p.content_id() {
+                let cid = format!("cid:{cid}");
+                cids.insert(
+                    cid,
+                    (
+                        p.filename().map(|c| {
+                            percent_encoding::utf8_percent_encode(
+                                c.as_ref(),
+                                percent_encoding::RESERVED,
+                            )
+                            .to_string()
+                        }),
+                        p.decode(view_settings.charset.into()),
+                    ),
+                );
+            }
+        }
         if matches!(
             att.content_type,
             ContentType::Other { .. } | ContentType::OctetStream { .. }
@@ -380,13 +451,15 @@ impl ViewFilter {
             if att.size() <= 1024 * 1024 * 20 {
                 let bytes = att.decode(view_settings.charset.into());
                 if let Ok(text) = String::from_utf8(bytes) {
-                    return Ok(Self {
+                    return Self {
+                        index,
                         filter_invocation: None,
                         content_type: att.content_type.clone(),
+                        unfiltered_content_type: None,
                         size: att.size(),
                         notice: None,
                         headers: vec![],
-                        cids: HashMap::default(),
+                        cids,
                         unfiltered: text.as_bytes().to_vec(),
                         body_text: ViewFilterContent::Filtered {
                             inner: text,
@@ -394,14 +467,23 @@ impl ViewFilter {
                         },
                         event_handler: None,
                         id: ComponentId::default(),
-                    });
+                    };
                 }
             }
-            return Err(Error::new(format!(
-                "Cannot view {} attachment as text",
-                att.content_type,
-            ))
-            .set_kind(ErrorKind::ValueError));
+            return Self {
+                index,
+                filter_invocation: None,
+                content_type: att.content_type.clone(),
+                unfiltered_content_type: None,
+                size: att.size(),
+                notice: None,
+                headers: vec![],
+                cids,
+                unfiltered: att.decode(view_settings.charset.into()),
+                body_text: ViewFilterContent::empty(),
+                event_handler: None,
+                id: ComponentId::default(),
+            };
         }
         if let ContentType::Multipart {
             kind: MultipartType::Alternative,
@@ -410,18 +492,20 @@ impl ViewFilter {
         } = att.content_type
         {
             if parts.is_empty() {
-                return Ok(Self {
+                return Self {
+                    index,
                     filter_invocation: None,
                     content_type: att.content_type.clone(),
+                    unfiltered_content_type: None,
                     size: att.size(),
                     notice: None,
                     headers: vec![],
-                    cids: HashMap::default(),
+                    cids,
                     unfiltered: att.decode(view_settings.charset.into()),
                     body_text: ViewFilterContent::empty(),
                     event_handler: None,
                     id: ComponentId::default(),
-                });
+                };
             }
             let mut chosen_attachment_idx = 0;
             let html_attachment_idx = parts
@@ -446,45 +530,34 @@ impl ViewFilter {
                     }
                 }
             }
-            if let Ok(mut v) = Self::new_attachment(
-                &parts[chosen_attachment_idx],
-                SmallVec::new(),
-                view_settings,
-                context,
-            ) {
-                v.event_handler = Some(Self::html_process_event);
-                v.unfiltered = parts[html_attachment_idx].decode(view_settings.charset.into());
-                return Ok(v);
-            }
-            if let Some(Ok(v)) = parts
-                .iter()
-                .find(|p| p.is_text() && !p.body().trim().is_empty())
-                .map(|p| Self::new_attachment(p, SmallVec::new(), view_settings, context))
-            {
-                return Ok(v);
-            }
+            let mut path = path;
+            path.push(chosen_attachment_idx);
+            let mut retval = Self::new_attachment(main, path, view_settings, context);
+            retval.event_handler = Some(Self::html_process_event);
+            retval.unfiltered = parts[html_attachment_idx].decode(view_settings.charset.into());
+            return retval;
         } else if let ContentType::Multipart {
             kind: MultipartType::Related | MultipartType::Mixed,
             ref parts,
             ..
         } = att.content_type
         {
-            return Ok(Self {
+            return Self {
+                index,
                 filter_invocation: None,
                 content_type: att.content_type.clone(),
+                unfiltered_content_type: None,
                 size: att.size(),
                 notice: None,
                 headers: vec![],
-                cids: HashMap::default(),
+                cids,
                 body_text: ViewFilterContent::InlineAttachments {
                     parts: (0..parts.len())
                         .into_iter()
                         .map(|i| {
                             let mut path = path.clone();
                             path.push(i);
-                            Self::new_attachment(main, path.clone(), view_settings, context)
-                                .ok()
-                                .unwrap_or_else(|| Self::new_placeholder(main, path, view_settings))
+                            Self::new_attachment(main, path, view_settings, context)
                         })
                         .collect::<Vec<Self>>(),
                     metadata: None,
@@ -492,7 +565,7 @@ impl ViewFilter {
                 unfiltered: att.decode(view_settings.charset.into()),
                 event_handler: None,
                 id: ComponentId::default(),
-            });
+            };
         }
         if att.is_html() {
             return Self::new_html(main, path, view_settings, context);
@@ -504,18 +577,20 @@ impl ViewFilter {
                 ..
             }
         ) {
-            return Ok(Self {
+            return Self {
+                index,
                 filter_invocation: None,
                 content_type: att.content_type.clone(),
+                unfiltered_content_type: None,
                 size: att.size(),
                 notice: None,
                 headers: vec![],
-                cids: HashMap::default(),
+                cids,
                 body_text: ViewFilterContent::empty(),
                 unfiltered: vec![],
                 event_handler: None,
                 id: ComponentId::default(),
-            });
+            };
         } else if let ContentType::Multipart {
             kind: MultipartType::Signed,
             ref parts,
@@ -523,25 +598,56 @@ impl ViewFilter {
             ref parameters,
         } = att.content_type
         {
-            if !view_settings.auto_verify_signatures.is_true() {
-                let att = Attachment {
-                    content_type: ContentType::Multipart {
-                        kind: MultipartType::Mixed,
-                        parts: parts.clone(),
-                        parameters: parameters.clone(),
-                        boundary: boundary.clone(),
-                    },
-                    ..att.clone()
+            if parts.len() == 2 && parts[1].content_type == "application/pgp-signature" {
+                if !view_settings.auto_verify_signatures.is_true() {
+                    let att = Attachment {
+                        content_type: ContentType::Multipart {
+                            kind: MultipartType::Mixed,
+                            parts: parts.clone(),
+                            parameters: parameters.clone(),
+                            boundary: boundary.clone(),
+                        },
+                        ..att.clone()
+                    };
+                    return Self {
+                        index,
+                        notice: Some("Unverified signature".into()),
+                        unfiltered_content_type: Some(att.content_type.clone()),
+                        ..Self::new_attachment(&att, SmallVec::new(), view_settings, context)
+                    };
+                }
+                let verify_fut = {
+                    let att = att.clone();
+                    let pgp_backend = view_settings.pgp_backend_choice.clone();
+                    async move {
+                        let result = match pgp_backend.instantiate() {
+                            Ok(b) => crate::mail::pgp::verify(b, att).await,
+                            Err(err) => Err(err),
+                        };
+                        let (notice, metadata) = match result {
+                            Ok(comment) => (
+                                Some("Signed".into()),
+                                Some(FilterOutputMetadata::Signature(Ok(comment))),
+                            ),
+                            Err(err) => (
+                                Some("Has invalid signature".into()),
+                                Some(FilterOutputMetadata::Signature(Err(err))),
+                            ),
+                        };
+                        Ok(FilterOutput {
+                            attachment_raw: None,
+                            notice,
+                            metadata,
+                        })
+                    }
                 };
-                return Ok(Self {
-                    notice: Some("Unverified signature".into()),
-                    ..Self::new_attachment(&att, SmallVec::new(), view_settings, context)?
-                });
-            }
-            for a in parts {
-                if a.content_type == "application/pgp-signature" {
-                    let bytes = att.decode(Default::default()).to_vec();
-                    let verify_fut = {
+                let mut job_handle = context.main_loop_handler.job_executor.spawn(
+                    "pgp::verify".into(),
+                    verify_fut,
+                    IsAsync::Blocking,
+                );
+                let body_text = {
+                    let vf = {
                         let a = Attachment {
                             content_type: ContentType::Multipart {
                                 kind: MultipartType::Mixed,
@@ -551,133 +657,106 @@ impl ViewFilter {
                             },
                             ..att.clone()
                         };
-                        let att = att.clone();
-                        let pgp_backend = view_settings.pgp_backend_choice.clone();
-                        async move {
-                            let result = match pgp_backend.instantiate() {
-                                Ok(b) => crate::mail::pgp::verify(b, att).await,
-                                Err(err) => Err(err),
-                            };
-                            let (notice, metadata) = match result {
-                                Ok(comment) => (
-                                    Some("Signed".into()),
-                                    Some(FilterOutputMetadata::Signature(Ok(comment))),
-                                ),
-                                Err(err) => (
-                                    Some("Has invalid signature".into()),
-                                    Some(FilterOutputMetadata::Signature(Err(err))),
-                                ),
-                            };
-                            Ok(FilterOutput {
-                                attachment: a,
-                                raw: bytes,
-                                notice,
-                                metadata,
-                            })
-                        }
+                        Self::new_attachment(&a, SmallVec::new(), view_settings, context)
+                            .inc_index(index)
                     };
-                    let mut job_handle = context.main_loop_handler.job_executor.spawn(
-                        "pgp::verify".into(),
-                        verify_fut,
-                        IsAsync::Blocking,
-                    );
-                    let mut retval = Self {
-                        filter_invocation: Some("pgp::verify".into()),
-                        content_type: att.content_type.clone(),
-                        size: att.size(),
-                        notice: None,
-                        headers: vec![],
-                        cids: HashMap::default(),
-                        body_text: ViewFilterContent::empty(),
-                        unfiltered: att.decode(Default::default()).to_vec(),
-                        event_handler: None,
-                        id: ComponentId::default(),
+                    vf.body_text
+                };
+                let mut retval = Self {
+                    index,
+                    filter_invocation: Some("pgp::verify".into()),
+                    content_type: att.content_type.clone(),
+                    unfiltered_content_type: None,
+                    size: att.size(),
+                    notice: None,
+                    headers: vec![],
+                    cids,
+                    body_text: ViewFilterContent::empty(),
+                    unfiltered: att.decode(Default::default()).to_vec(),
+                    event_handler: None,
+                    id: ComponentId::default(),
+                };
+                if let Ok(Some(job_result)) = try_recv_timeout!(&mut job_handle.chan) {
+                    retval.body_text = ViewFilterContent::Running {
+                        job_id: job_handle.job_id,
+                        job_handle,
+                        fallback: Some(Box::new(body_text)),
+                        view_settings: view_settings.clone(),
                     };
-                    if let Ok(Some(job_result)) = try_recv_timeout!(&mut job_handle.chan) {
-                        retval.body_text = ViewFilterContent::Running {
-                            job_id: job_handle.job_id,
-                            job_handle,
-                            view_settings: view_settings.clone(),
-                        };
-                        retval.event_handler = None;
-                        retval.process_job_result(Ok(job_result), view_settings, context);
-                        return Ok(retval);
-                    }
-                    return Ok(Self {
-                        body_text: ViewFilterContent::Running {
-                            job_id: job_handle.job_id,
-                            job_handle,
-                            view_settings: view_settings.clone(),
-                        },
-                        ..retval
-                    });
+                    retval.event_handler = None;
+                    retval.process_job_result(Ok(job_result), view_settings, context);
+                    return retval;
                 }
+                return Self {
+                    body_text: ViewFilterContent::Running {
+                        job_id: job_handle.job_id,
+                        job_handle,
+                        fallback: Some(Box::new(body_text)),
+                        view_settings: view_settings.clone(),
+                    },
+                    ..retval
+                };
             }
         } else if let ContentType::Multipart {
             kind: MultipartType::Encrypted,
-            ref parts,
             ..
         } = att.content_type
         {
-            for a in parts {
-                if a.content_type == "application/octet-stream" {
-                    let bytes = att.decode(Default::default()).to_vec();
-                    let decrypt_fut = {
-                        let pgp_backend = view_settings.pgp_backend_choice.clone();
-                        let att = att.clone();
-                        async move {
-                            let backend = pgp_backend
-                                .instantiate()
-                                .map_err(|err| (err, bytes.clone()))?;
-                            let (metadata, bytes) = crate::mail::pgp::decrypt(backend, att)
-                                .await
-                                .map_err(|err| (err, bytes))?;
-                            let attachment = AttachmentBuilder::new(&bytes).build();
-                            Ok(FilterOutput {
-                                attachment,
-                                raw: bytes,
-                                notice: Some("Decrypted content".into()),
-                                metadata: Some(FilterOutputMetadata::Decrypted(metadata)),
-                            })
-                        }
-                    };
-                    let mut job_handle = context.main_loop_handler.job_executor.spawn(
-                        "pgp::decrypt".into(),
-                        decrypt_fut,
-                        IsAsync::Blocking,
-                    );
-                    let mut retval = Self {
-                        filter_invocation: Some("pgp::decrypt".into()),
-                        content_type: att.content_type.clone(),
-                        size: att.size(),
-                        notice: None,
-                        headers: vec![],
-                        cids: HashMap::default(),
-                        body_text: ViewFilterContent::empty(),
-                        unfiltered: att.decode(Default::default()).to_vec(),
-                        event_handler: None,
-                        id: ComponentId::default(),
-                    };
-                    if let Ok(Some(job_result)) = try_recv_timeout!(&mut job_handle.chan) {
-                        retval.body_text = ViewFilterContent::Running {
-                            job_id: job_handle.job_id,
-                            job_handle,
-                            view_settings: view_settings.clone(),
-                        };
-                        retval.event_handler = None;
-                        retval.process_job_result(Ok(job_result), view_settings, context);
-                        return Ok(retval);
-                    }
-                    return Ok(Self {
-                        body_text: ViewFilterContent::Running {
-                            job_id: job_handle.job_id,
-                            job_handle,
-                            view_settings: view_settings.clone(),
-                        },
-                        ..retval
-                    });
+            let bytes = att.decode(Default::default()).to_vec();
+            let decrypt_fut = {
+                let pgp_backend = view_settings.pgp_backend_choice.clone();
+                let att = att.clone();
+                async move {
+                    let backend = pgp_backend
+                        .instantiate()
+                        .map_err(|err| (err, bytes.clone()))?;
+                    let (metadata, bytes) = crate::mail::pgp::decrypt(backend, att)
+                        .await
+                        .map_err(|err| (err, bytes))?;
+                    Ok(FilterOutput {
+                        attachment_raw: Some((AttachmentBuilder::new(&bytes).build(), bytes)),
+                        notice: Some("Decrypted content".into()),
+                        metadata: Some(FilterOutputMetadata::Decrypted(metadata)),
+                    })
                 }
+            };
+            let mut job_handle = context.main_loop_handler.job_executor.spawn(
+                "pgp::decrypt".into(),
+                decrypt_fut,
+                IsAsync::Blocking,
+            );
+            let mut retval = Self {
+                index,
+                filter_invocation: Some("pgp::decrypt".into()),
+                content_type: att.content_type.clone(),
+                unfiltered_content_type: None,
+                size: att.size(),
+                notice: None,
+                headers: vec![],
+                cids,
+                body_text: ViewFilterContent::empty(),
+                unfiltered: att.decode(Default::default()).to_vec(),
+                event_handler: None,
+                id: ComponentId::default(),
+            };
+            if let Ok(Some(job_result)) = try_recv_timeout!(&mut job_handle.chan) {
+                retval.body_text = ViewFilterContent::Running {
+                    job_id: job_handle.job_id,
+                    job_handle,
+                    fallback: None,
+                    view_settings: view_settings.clone(),
+                };
+                retval.event_handler = None;
+                retval.process_job_result(Ok(job_result), view_settings, context);
+            } else {
+                retval.body_text = ViewFilterContent::Running {
+                    job_id: job_handle.job_id,
+                    job_handle,
+                    fallback: None,
+                    view_settings: view_settings.clone(),
+                };
             }
+            return retval;
         }
         if let ContentType::Text {
             kind: Text::Plain, ..
@@ -700,11 +779,8 @@ impl ViewFilter {
                         let (metadata, bytes) = crate::mail::pgp::decrypt(backend, att)
                             .await
                             .map_err(|err| (err, bytes))?;
-                        let attachment = AttachmentBuilder::new(&bytes).build();
-
                         Ok(FilterOutput {
-                            attachment,
-                            raw: bytes,
+                            attachment_raw: Some((AttachmentBuilder::new(&bytes).build(), bytes)),
                             notice: Some("Decrypted cleartext content".into()),
                             metadata: Some(FilterOutputMetadata::Decrypted(metadata)),
                         })
@@ -716,12 +792,14 @@ impl ViewFilter {
                     IsAsync::Blocking,
                 );
                 let mut retval = Self {
+                    index,
                     filter_invocation: Some("pgp::decrypt".into()),
                     content_type: att.content_type.clone(),
+                    unfiltered_content_type: None,
                     size: att.size(),
                     notice: None,
                     headers: vec![],
-                    cids: HashMap::default(),
+                    cids,
                     body_text: ViewFilterContent::empty(),
                     unfiltered: content.into_bytes(),
                     event_handler: None,
@@ -731,73 +809,76 @@ impl ViewFilter {
                     retval.body_text = ViewFilterContent::Running {
                         job_id: job_handle.job_id,
                         job_handle,
+                        fallback: None,
                         view_settings: view_settings.clone(),
                     };
                     retval.event_handler = None;
                     retval.process_job_result(Ok(job_result), view_settings, context);
-                    return Ok(retval);
+                    return retval;
                 }
-                return Ok(Self {
+                return Self {
                     body_text: ViewFilterContent::Running {
                         job_id: job_handle.job_id,
                         job_handle,
+                        fallback: None,
                         view_settings: view_settings.clone(),
                     },
                     ..retval
-                });
+                };
             }
         }
         if matches!(att.content_type, ContentType::MessageRfc822) {
             let unfiltered = att.decode(view_settings.charset.into());
-            if let Ok((env, vf)) =
-                melib::email::Envelope::from_bytes(&unfiltered, None).and_then(|env| {
-                    let root_attachment = env.body_bytes(unfiltered.as_slice());
-                    Ok((
-                        env,
-                        Self::new_attachment(
-                            &root_attachment,
-                            SmallVec::new(),
-                            view_settings,
-                            context,
-                        )?,
-                    ))
-                })
-            {
-                return Ok(Self {
-                    filter_invocation: None,
-                    content_type: att.content_type.clone(),
-                    notice: None,
-                    size: att.size(),
-                    headers: view_settings
-                        .header_iter(&env)
-                        .map(|(hdr, val)| (hdr.clone(), val.into()))
-                        .collect::<Vec<_>>(),
-                    cids: HashMap::default(),
-                    body_text: ViewFilterContent::InlineAttachments {
-                        parts: vec![vf],
-                        metadata: None,
-                    },
-                    unfiltered,
-                    event_handler: None,
-                    id: ComponentId::default(),
-                });
+            match melib::email::Envelope::from_bytes(&unfiltered, None).map(|env| {
+                let root_attachment = env.body_bytes(unfiltered.as_slice());
+                (
+                    env,
+                    Self::new_attachment(&root_attachment, SmallVec::new(), view_settings, context),
+                )
+            }) {
+                Ok((env, vf)) => {
+                    return Self {
+                        index,
+                        filter_invocation: None,
+                        content_type: att.content_type.clone(),
+                        unfiltered_content_type: None,
+                        notice: None,
+                        size: att.size(),
+                        headers: view_settings
+                            .header_iter(&env)
+                            .map(|(hdr, val)| (hdr.clone(), val.into()))
+                            .collect::<Vec<_>>(),
+                        cids,
+                        body_text: ViewFilterContent::InlineAttachments {
+                            parts: vec![vf.inc_index(index + 1)],
+                            metadata: None,
+                        },
+                        unfiltered,
+                        event_handler: None,
+                        id: ComponentId::default(),
+                    };
+                }
+                Err(err) => {
+                    let filtered = String::from_utf8_lossy(unfiltered.as_slice()).into();
+                    return Self {
+                        index,
+                        filter_invocation: None,
+                        content_type: att.content_type.clone(),
+                        unfiltered_content_type: None,
+                        size: att.size(),
+                        notice: Some(format!("Could not parse attached e-mail: {err}").into()),
+                        headers: vec![],
+                        cids,
+                        body_text: ViewFilterContent::Filtered {
+                            inner: filtered,
+                            metadata: None,
+                        },
+                        unfiltered,
+                        event_handler: None,
+                        id: ComponentId::default(),
+                    };
+                }
             }
-            let filtered = String::from_utf8_lossy(unfiltered.as_slice()).into();
-            return Ok(Self {
-                filter_invocation: None,
-                content_type: att.content_type.clone(),
-                size: att.size(),
-                notice: None,
-                headers: vec![],
-                cids: HashMap::default(),
-                body_text: ViewFilterContent::Filtered {
-                    inner: filtered,
-                    metadata: None,
-                },
-                unfiltered,
-                event_handler: None,
-                id: ComponentId::default(),
-            });
         }
 
         let (notice, body_text) =
@@ -828,45 +909,17 @@ impl ViewFilter {
                     },
                 )
             };
-        Ok(Self {
+        Self {
+            index,
             filter_invocation: None,
             content_type: att.content_type.clone(),
+            unfiltered_content_type: None,
             size: att.size(),
             notice,
             headers: vec![],
-            cids: HashMap::default(),
+            cids,
             body_text,
             unfiltered: att.decode(view_settings.charset.into()),
-            event_handler: None,
-            id: ComponentId::default(),
-        })
-    }
-
-    /// For attachments that are part of other filters'
-    /// [`ViewFilterContent::InlineAttachments`] we want to show an empty,
-    /// placeholder value.
-    #[inline]
-    fn new_placeholder(
-        main: &Attachment,
-        path: AttachmentPath,
-        view_settings: &ViewSettings,
-    ) -> Self {
-        let att = {
-            let mut cursor = main;
-            for i in path.into_iter() {
-                cursor = &cursor.parts()[i];
-            }
-            cursor
-        };
-        Self {
-            filter_invocation: None,
-            content_type: att.content_type.clone(),
-            size: att.size(),
-            notice: None,
-            headers: vec![],
-            cids: HashMap::default(),
-            unfiltered: att.decode(view_settings.charset.into()),
-            body_text: ViewFilterContent::empty(),
             event_handler: None,
             id: ComponentId::default(),
         }
@@ -962,10 +1015,14 @@ impl ViewFilter {
                     job_id: _,
                     mut job_handle,
                     view_settings,
+                    fallback,
                 } = std::mem::replace(&mut self.body_text, ViewFilterContent::empty())
                 {
                     let job_result = job_handle.try_recv().map_err(Into::into);
                     self.process_job_result(job_result, &view_settings, context);
+                    if let Some(fallback) = fallback {
+                        self.body_text = *fallback;
+                    }
                 }
                 return true;
             }
@@ -1013,39 +1070,36 @@ impl ViewFilter {
             }
             Ok(Ok(output)) => {
                 let FilterOutput {
-                    attachment,
-                    raw,
+                    attachment_raw,
                     notice,
                     metadata,
                 } = output;
                 self.event_handler = None;
-                match Self::new_attachment(&attachment, SmallVec::new(), view_settings, context) {
-                    Ok(new_self) => {
-                        if self.content_type.is_text_html() {
-                            self.event_handler = Some(Self::html_process_event);
-                        } else {
-                            self.content_type = new_self.content_type;
-                        }
-                        self.body_text = new_self.body_text;
-                        self.unfiltered = raw;
-                        self.notice = notice;
-                        if self.body_text.metadata().is_none() {
-                            self.body_text.set_metadata(metadata);
-                        }
+                if let Some((attachment, raw)) = attachment_raw {
+                    let new_self =
+                        Self::new_attachment(&attachment, SmallVec::new(), view_settings, context);
+                    if self.content_type.is_text_html() {
+                        self.event_handler = Some(Self::html_process_event);
                     }
-                    Err(err) => {
-                        self.body_text = ViewFilterContent::Error { inner: err };
-                        self.notice = Some(
-                            format!(
-                                "decoding result of {} failed",
-                                self.filter_invocation.as_deref().unwrap_or("task")
-                            )
-                            .into(),
-                        );
+                    if new_self.content_type != self.content_type {
+                        self.unfiltered_content_type = Some(self.content_type.clone());
+                        self.content_type = new_self.content_type.clone();
                     }
+                    self.body_text = new_self.body_text.inc_index(self.index + 1);
+                    self.unfiltered = raw;
                 }
+                if self.body_text.metadata().is_none() {
+                    self.body_text.set_metadata(metadata);
+                }
+                self.notice = notice;
             }
         }
+    }
+
+    fn inc_index(mut self, offset: usize) -> Self {
+        self.index += offset;
+        self.body_text = self.body_text.inc_index(offset);
+        self
     }
 }
 

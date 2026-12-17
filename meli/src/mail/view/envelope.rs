@@ -855,14 +855,13 @@ impl Component for EnvelopeView {
                     } => parts.iter().position(|p| p.is_html()),
                     _ => None,
                 };
-                if let Ok(filter) = ViewFilter::new_html(
+                let filter = ViewFilter::new_html(
                     &body,
                     attachment.into_iter().collect(),
                     &self.view_settings,
                     context,
-                ) {
-                    self.filters.push(filter);
-                }
+                );
+                self.filters.push(filter);
             } else if self.view_settings.auto_choose_multipart_alternative
                 && match body.content_type {
                     ContentType::Multipart {
@@ -875,7 +874,7 @@ impl Component for EnvelopeView {
                     _ => false,
                 }
             {
-                if let Ok(filter) = ViewFilter::new_html(
+                let filter = ViewFilter::new_html(
                     &body,
                     body.content_type
                         .parts()
@@ -886,16 +885,15 @@ impl Component for EnvelopeView {
                         .collect(),
                     &self.view_settings,
                     context,
-                ) {
-                    self.filters.push(filter);
-                } else if let Ok(filter) =
-                    ViewFilter::new_attachment(&body, SmallVec::new(), &self.view_settings, context)
-                {
-                    self.filters.push(filter);
-                }
-            } else if let Ok(filter) =
-                ViewFilter::new_attachment(&body, SmallVec::new(), &self.view_settings, context)
-            {
+                );
+                self.filters.push(filter);
+            } else {
+                let filter = ViewFilter::new_attachment(
+                    &body,
+                    SmallVec::new(),
+                    &self.view_settings,
+                    context,
+                );
                 self.filters.push(filter);
             }
         }
@@ -924,9 +922,10 @@ impl Component for EnvelopeView {
                     }
                     let show_attachment_idx = render_stack.len() > 1;
 
-                    let mut idx = 0;
                     while let Some(ViewFilter {
+                        index,
                         content_type,
+                        unfiltered_content_type,
                         size,
                         filter_invocation,
                         body_text,
@@ -940,7 +939,9 @@ impl Component for EnvelopeView {
                                 text.push('\n');
                             }
                             text.push_str(&format!(
-                                "[-- #{idx} {content_type} {size} --]{sep}",
+                                "[-- #{index} {content_type} {size} --]{sep}",
+                                content_type =
+                                    unfiltered_content_type.as_ref().unwrap_or(content_type),
                                 size = melib::BytesDisplay(*size),
                                 sep = if notice.is_some() || !filter_invocation.is_none() {
                                     " "
@@ -948,7 +949,6 @@ impl Component for EnvelopeView {
                                     ""
                                 }
                             ));
-                            idx += 1;
                         }
                         text.push_str(
                             &notice
@@ -1581,14 +1581,13 @@ impl Component for EnvelopeView {
                         | ContentType::Text { .. }
                         | ContentType::PGPSignature
                         | ContentType::CMSSignature => {
-                            if let Ok(filter) = ViewFilter::new_attachment(
+                            let filter = ViewFilter::new_attachment(
                                 attachment,
                                 SmallVec::new(),
                                 &self.view_settings,
                                 context,
-                            ) {
-                                self.filters.push(filter);
-                            }
+                            );
+                            self.filters.push(filter);
                             self.initialised = false;
                             self.set_dirty(true);
                         }
@@ -1646,34 +1645,16 @@ impl Component for EnvelopeView {
                                         });
                                     }
                                 }
-                            } else if let Ok(filter) = ViewFilter::new_attachment(
-                                attachment,
-                                SmallVec::new(),
-                                &self.view_settings,
-                                context,
-                            ) {
+                            } else {
+                                let filter = ViewFilter::new_attachment(
+                                    attachment,
+                                    SmallVec::new(),
+                                    &self.view_settings,
+                                    context,
+                                );
                                 self.filters.push(filter);
                                 self.initialised = false;
                                 self.set_dirty(true);
-                            } else {
-                                context.replies.push_back(UIEvent::Notification {
-                                    title: "Could not open attachment".into(),
-                                    source: None,
-                                    body: Some(if let Some(filename) = filename.as_ref() {
-                                        format!(
-                                            "Couldn't find a default application for file \
-                                             {filename} (type {attachment_type})"
-                                        )
-                                        .into()
-                                    } else {
-                                        format!(
-                                            "Couldn't find a default application for type \
-                                             {attachment_type}"
-                                        )
-                                        .into()
-                                    }),
-                                    kind: NotificationType::default(),
-                                });
                             }
                         }
                         ContentType::OctetStream {

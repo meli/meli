@@ -42,7 +42,7 @@ foobar
     let tempdir = tempfile::tempdir().unwrap();
     let ctx = Context::new_mock(&tempdir);
     let att: Attachment = AttachmentBuilder::new(bytes).build();
-    let value = ViewFilter::new_attachment(&att, SmallVec::new(), &settings, &ctx).unwrap();
+    let value = ViewFilter::new_attachment(&att, SmallVec::new(), &settings, &ctx);
     assert_eq!(&value.content_type.to_string(), "text/plain");
 }
 
@@ -58,7 +58,7 @@ foobar
     let tempdir = tempfile::tempdir().unwrap();
     let ctx = Context::new_mock(&tempdir);
     let att: Attachment = AttachmentBuilder::new(bytes).build();
-    let value = ViewFilter::new_attachment(&att, SmallVec::new(), &settings, &ctx).unwrap();
+    let value = ViewFilter::new_attachment(&att, SmallVec::new(), &settings, &ctx);
     assert_eq!(&value.content_type.to_string(), "text/html");
 }
 
@@ -88,7 +88,7 @@ html foobar
     let tempdir = tempfile::tempdir().unwrap();
     let ctx = Context::new_mock(&tempdir);
     let att: Attachment = AttachmentBuilder::new(bytes).build();
-    let value = ViewFilter::new_attachment(&att, SmallVec::new(), &settings, &ctx).unwrap();
+    let value = ViewFilter::new_attachment(&att, SmallVec::new(), &settings, &ctx);
     assert_eq!(&value.content_type.to_string(), "text/plain");
 }
 
@@ -116,12 +116,12 @@ html foobar
     let tempdir = tempfile::tempdir().unwrap();
     let ctx = Context::new_mock(&tempdir);
     let att: Attachment = AttachmentBuilder::new(bytes).build();
-    let value = ViewFilter::new_attachment(&att, SmallVec::new(), &settings, &ctx).unwrap();
+    let value = ViewFilter::new_attachment(&att, SmallVec::new(), &settings, &ctx);
     assert_eq!(&value.content_type.to_string(), "text/html");
 
     settings.auto_choose_multipart_alternative = false;
 
-    let value = ViewFilter::new_attachment(&att, SmallVec::new(), &settings, &ctx).unwrap();
+    let value = ViewFilter::new_attachment(&att, SmallVec::new(), &settings, &ctx);
     assert_eq!(&value.content_type.to_string(), "text/plain");
 }
 
@@ -181,7 +181,7 @@ RAsUgFNAADs=
     ctx.settings.pager.html_open = Some("echo".into());
 
     let att: Attachment = AttachmentBuilder::new(RFC2392.as_bytes()).build();
-    let value = ViewFilter::new_attachment(&att, SmallVec::new(), &settings, &ctx).unwrap();
+    let value = ViewFilter::new_attachment(&att, SmallVec::new(), &settings, &ctx);
     assert_eq!(&value.content_type.to_string(), "multipart/related");
     let ViewFilterContent::InlineAttachments { parts, .. } = &value.body_text else {
         panic!(
