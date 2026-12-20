@@ -192,77 +192,150 @@ impl CompletionsGenerator {
                             continue;
                         }
                     }
-                    match next_token {
-                        Token::Literal(lit) => {
-                            suggestions.insert((format!("{input} {lit}"), *desc).into());
+                    if input.is_empty() {
+                        match next_token {
+                            Token::Literal(lit) => {
+                                suggestions.insert((lit.to_string(), *desc).into());
+                            }
+                            Token::Alternatives(lits) => {
+                                for lit in *lits {
+                                    suggestions.insert((lit.to_string(), *desc).into());
+                                }
+                            }
+                            Token::AccountName => {
+                                for acc in self.mailboxes.keys() {
+                                    suggestions.insert(
+                                        (format!("{acc}", acc = quote_if_necessary(acc)), *desc)
+                                            .into(),
+                                    );
+                                }
+                            }
+                            Token::ThemeName => {
+                                for t in self.themes.iter() {
+                                    suggestions.insert(
+                                        (format!("{t}", t = quote_if_necessary(t)), *desc).into(),
+                                    );
+                                }
+                            }
+                            Token::MailboxPath => {
+                                self.complete_mailbox_path(
+                                    &data,
+                                    None,
+                                    &mut suggestions,
+                                    |mbox| {
+                                        (format!("{mbox}", mbox = quote_if_necessary(mbox)), *desc)
+                                            .into()
+                                    },
+                                    None::<fn(_) -> AutoCompleteEntry>,
+                                    false,
+                                );
+                            }
+                            Token::NewMailboxPath => {
+                                self.complete_mailbox_path(
+                                    &data,
+                                    None,
+                                    &mut suggestions,
+                                    |mbox| {
+                                        (
+                                            format!(
+                                                "{mbox}",
+                                                mbox = quote_incomplete_if_necessary(&format!(
+                                                    "{mbox}/"
+                                                ))
+                                            ),
+                                            *desc,
+                                        )
+                                            .into()
+                                    },
+                                    None::<fn(_) -> AutoCompleteEntry>,
+                                    true,
+                                );
+                            }
+                            Token::RestOfStringValue
+                            | Token::QuotedStringValue
+                            | Token::Filepath
+                            | Token::NewFilepath
+                            | Token::IndexValue
+                            | Token::AttachmentIndexValue
+                            | Token::MailboxIndexValue => {}
                         }
-                        Token::Alternatives(lits) => {
-                            for lit in *lits {
+                    } else {
+                        match next_token {
+                            Token::Literal(lit) => {
                                 suggestions.insert((format!("{input} {lit}"), *desc).into());
                             }
-                        }
-                        Token::AccountName => {
-                            for acc in self.mailboxes.keys() {
-                                suggestions.insert(
-                                    (
-                                        format!("{input} {acc}", acc = quote_if_necessary(acc)),
-                                        *desc,
-                                    )
-                                        .into(),
+                            Token::Alternatives(lits) => {
+                                for lit in *lits {
+                                    suggestions.insert((format!("{input} {lit}"), *desc).into());
+                                }
+                            }
+                            Token::AccountName => {
+                                for acc in self.mailboxes.keys() {
+                                    suggestions.insert(
+                                        (
+                                            format!("{input} {acc}", acc = quote_if_necessary(acc)),
+                                            *desc,
+                                        )
+                                            .into(),
+                                    );
+                                }
+                            }
+                            Token::ThemeName => {
+                                for t in self.themes.iter() {
+                                    suggestions.insert(
+                                        (format!("{input} {t}", t = quote_if_necessary(t)), *desc)
+                                            .into(),
+                                    );
+                                }
+                            }
+                            Token::MailboxPath => {
+                                self.complete_mailbox_path(
+                                    &data,
+                                    None,
+                                    &mut suggestions,
+                                    |mbox| {
+                                        (
+                                            format!(
+                                                "{input} {mbox}",
+                                                mbox = quote_if_necessary(mbox)
+                                            ),
+                                            *desc,
+                                        )
+                                            .into()
+                                    },
+                                    None::<fn(_) -> AutoCompleteEntry>,
+                                    false,
                                 );
                             }
-                        }
-                        Token::ThemeName => {
-                            for t in self.themes.iter() {
-                                suggestions.insert(
-                                    (format!("{input} {t}", t = quote_if_necessary(t)), *desc)
-                                        .into(),
+                            Token::NewMailboxPath => {
+                                self.complete_mailbox_path(
+                                    &data,
+                                    None,
+                                    &mut suggestions,
+                                    |mbox| {
+                                        (
+                                            format!(
+                                                "{input} {mbox}",
+                                                mbox = quote_incomplete_if_necessary(&format!(
+                                                    "{mbox}/"
+                                                ))
+                                            ),
+                                            *desc,
+                                        )
+                                            .into()
+                                    },
+                                    None::<fn(_) -> AutoCompleteEntry>,
+                                    true,
                                 );
                             }
+                            Token::RestOfStringValue
+                            | Token::QuotedStringValue
+                            | Token::Filepath
+                            | Token::NewFilepath
+                            | Token::IndexValue
+                            | Token::AttachmentIndexValue
+                            | Token::MailboxIndexValue => {}
                         }
-                        Token::MailboxPath => {
-                            self.complete_mailbox_path(
-                                &data,
-                                None,
-                                &mut suggestions,
-                                |mbox| {
-                                    (
-                                        format!("{input} {mbox}", mbox = quote_if_necessary(mbox)),
-                                        *desc,
-                                    )
-                                        .into()
-                                },
-                                None::<fn(_) -> AutoCompleteEntry>,
-                                false,
-                            );
-                        }
-                        Token::NewMailboxPath => {
-                            self.complete_mailbox_path(
-                                &data,
-                                None,
-                                &mut suggestions,
-                                |mbox| {
-                                    (
-                                        format!(
-                                            "{input} {mbox}",
-                                            mbox =
-                                                quote_incomplete_if_necessary(&format!("{mbox}/"))
-                                        ),
-                                        *desc,
-                                    )
-                                        .into()
-                                },
-                                None::<fn(_) -> AutoCompleteEntry>,
-                                true,
-                            );
-                        }
-                        Token::RestOfStringValue
-                        | Token::QuotedStringValue
-                        | Token::Filepath
-                        | Token::NewFilepath
-                        | Token::IndexValue
-                        | Token::AttachmentIndexValue
-                        | Token::MailboxIndexValue => {}
                     }
                 }
                 // Input ends with whitespace and we can match `next_token`
