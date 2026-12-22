@@ -20,7 +20,7 @@
 //
 // SPDX-License-Identifier: EUPL-1.2 OR GPL-3.0-or-later
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Instant};
 
 use melib::{
     backends::{prelude::*, Mailbox, MailboxHash},
@@ -31,7 +31,7 @@ use melib::{
 use tempfile::TempDir;
 
 use crate::{
-    accounts::{AccountConf, FileMailboxConf, MailboxEntry, MailboxStatus},
+    accounts::{AccountConf, FileMailboxConf, MailboxEntry, MailboxStatus, RetryPolicy},
     command::actions::MailboxOperation,
     types::ThreadEvent,
 };
@@ -539,4 +539,32 @@ fn test_accounts_mailbox_by_path_error_msg() {
             .to_string()
         );
     }
+}
+
+#[test]
+fn is_online_retries() {
+    let mut retry = RetryPolicy::default();
+    let RetryPolicy::Backoff { retries: 3, .. } = retry else {
+        panic!("{retry:?}");
+    };
+    retry.advance(Instant::now());
+    let RetryPolicy::Backoff { retries: 2, .. } = retry else {
+        panic!("{retry:?}");
+    };
+    retry.advance(Instant::now());
+    let RetryPolicy::Backoff { retries: 1, .. } = retry else {
+        panic!("{retry:?}");
+    };
+    retry.advance(Instant::now());
+    let RetryPolicy::Backoff { retries: 0, .. } = retry else {
+        panic!("{retry:?}");
+    };
+    retry.advance(Instant::now());
+    let RetryPolicy::CircuitBreaker { .. } = retry else {
+        panic!("{retry:?}");
+    };
+    retry.advance(Instant::now());
+    let RetryPolicy::Backoff { retries: 3, .. } = retry else {
+        panic!("{retry:?}");
+    };
 }

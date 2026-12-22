@@ -30,7 +30,7 @@ use std::{
     pin::Pin,
     process::{Command, Stdio},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use futures::{future::FutureExt as _, stream::StreamExt as _};
@@ -97,8 +97,132 @@ pub enum IsOnline {
     True,
     Err {
         value: Error,
-        retries: u64,
+        retry: RetryPolicy,
     },
+}
+
+#[derive(Clone, Debug)]
+pub enum RetryPolicy {
+    Backoff {
+        start: Instant,
+        duration: Duration,
+        retries: u8,
+    },
+    CircuitBreaker {
+        start: Instant,
+        duration: Duration,
+    },
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        let start = Instant::now();
+        let retries = 3;
+        let duration =
+            Duration::from_millis(u64::from(retries) * (8 * u64::from(random::random_u8())));
+        Self::Backoff {
+            start,
+            duration,
+            retries,
+        }
+    }
+}
+
+impl RetryPolicy {
+    pub fn wait(&mut self, force: bool) -> Option<Duration> {
+        match self {
+            Self::Backoff {
+                start,
+                duration,
+                retries: 0,
+            } => {
+                let now = Instant::now();
+                if let Some(elapsed) = now.checked_duration_since(*start) {
+                    if elapsed <= *duration && !force {
+                        return Some(*duration - elapsed);
+                    }
+                }
+                let duration = self.advance(now);
+                if force {
+                    None
+                } else {
+                    Some(duration)
+                }
+            }
+            Self::Backoff {
+                start,
+                retries: _,
+                ref duration,
+            } => {
+                let now = Instant::now();
+                if let Some(elapsed) = now.checked_duration_since(*start) {
+                    if elapsed <= *duration && !force {
+                        return Some(*duration - elapsed);
+                    }
+                }
+                let duration = self.advance(now);
+                if force {
+                    None
+                } else {
+                    Some(duration)
+                }
+            }
+            Self::CircuitBreaker {
+                start,
+                ref duration,
+            } => {
+                let now = Instant::now();
+                if let Some(elapsed) = now.checked_duration_since(*start) {
+                    if elapsed <= *duration && !force {
+                        return Some(*duration - elapsed);
+                    }
+                }
+                let duration = self.advance(now);
+                if force {
+                    None
+                } else {
+                    Some(duration)
+                }
+            }
+        }
+    }
+
+    pub fn advance(&mut self, now: Instant) -> Duration {
+        match self {
+            Self::Backoff {
+                start: _,
+                duration: _,
+                retries: 0,
+            } => {
+                let duration = Duration::from_secs(30);
+                *self = Self::CircuitBreaker {
+                    start: now,
+                    duration,
+                };
+                duration
+            }
+            Self::Backoff {
+                ref mut start,
+                ref mut retries,
+                ref mut duration,
+            } => {
+                *start = now;
+                let oldval = *retries;
+                *retries -= 1;
+                *duration =
+                    Duration::from_millis(u64::from(oldval) * (8 * u64::from(random::random_u8())));
+                *duration
+            }
+            Self::CircuitBreaker {
+                start: _,
+                duration: _,
+            } => {
+                *self = Self::default();
+                let (Self::Backoff { duration, .. } | Self::CircuitBreaker { duration, .. }) = self;
+                *duration
+            }
+        }
+    }
 }
 
 impl IsOnline {
@@ -112,7 +236,7 @@ impl IsOnline {
         } else {
             *self = Self::Err {
                 value: err,
-                retries: 1,
+                retry: RetryPolicy::default(),
             };
         }
     }
@@ -135,7 +259,7 @@ pub struct Account {
 
     pub main_loop_handler: MainLoopHandler,
     pub active_jobs: HashMap<JobId, JobRequest>,
-    pub active_job_instants: BTreeMap<std::time::Instant, JobId>,
+    pub active_job_instants: BTreeMap<Instant, JobId>,
     pub event_queue: IndexMap<MailboxHash, VecDeque<RefreshEventKind>>,
     pub backend_capabilities: MailBackendCapabilities,
     pub component_states: IndexMap<String, serde_json::Value>,
@@ -211,7 +335,7 @@ impl Account {
                     job_id,
                     JobRequest::Mailbox(MailboxJobRequest::Mailboxes { handle }),
                 );
-                active_job_instants.insert(std::time::Instant::now(), job_id);
+                active_job_instants.insert(Instant::now(), job_id);
                 main_loop_handler.send(ThreadEvent::UIEvent(UIEvent::StatusEvent(
                     StatusEvent::NewJob(job_id),
                 )));
@@ -459,8 +583,7 @@ impl Account {
                                 handle,
                             },
                         );
-                        self.active_job_instants
-                            .insert(std::time::Instant::now(), job_id);
+                        self.active_job_instants.insert(Instant::now(), job_id);
                     }
                 }
             });
@@ -762,6 +885,9 @@ impl Account {
                         child,
                     },
                 )));
+        }
+        if !matches!(self.is_online, IsOnline::True) {
+            self.is_online(true)?;
         }
         let refresh_job = self.backend.lock().unwrap().refresh(mailbox_hash);
         if let Ok(refresh_job) = refresh_job {
@@ -1194,27 +1320,13 @@ impl Account {
             IsOnline::True => (Ok(()), None),
             IsOnline::Err {
                 value,
-                ref mut retries,
+                ref mut retry,
             } => {
                 let ret = Err(value.clone());
                 if !value.is_recoverable() {
                     return ret;
                 }
-                let wait = if value.kind.is_timeout()
-                    || value.kind.is_network_down()
-                    || value.kind.is_oserror()
-                {
-                    let oldval = *retries;
-                    if oldval != 8 {
-                        *retries *= 2;
-                    }
-                    Some(Duration::from_millis(
-                        oldval * (4 * u64::from(random::random_u8())),
-                    ))
-                } else {
-                    None
-                };
-
+                let wait = retry.wait(force);
                 (ret, wait)
             }
         };
@@ -1546,16 +1658,19 @@ impl Account {
                         .and_then(|inner| inner)
                     {
                         Ok(()) => {
+                            self.is_online = IsOnline::True;
                             if matches!(self.is_online, IsOnline::Err { .. })
                                 || matches!(self.is_online, IsOnline::Uninit)
                             {
                                 self.watch(None);
                                 self.init_account_contacts();
                             }
-                            self.is_online = IsOnline::True;
                             return true;
                         }
                         Err(value) => {
+                            self.main_loop_handler
+                                .job_executor
+                                .set_job_success(job_id, false);
                             self.is_online.set_err(value);
                         }
                     }
@@ -1563,29 +1678,9 @@ impl Account {
                     {
                         return true;
                     }
-                    let online_job = self.backend.lock().unwrap().is_online();
-                    if let Ok(online_job) = online_job {
-                        let handle = self.main_loop_handler.job_executor.spawn(
-                            format!("{name}:is-online", name = self.name).into(),
-                            online_job,
-                            self.is_async(),
-                        );
-                        self.insert_job(handle.job_id, JobRequest::IsOnline { handle });
-                    };
+                    _ = self.is_online(false);
                 }
                 JobRequest::Refresh { ref mut handle, .. } => {
-                    if let IsOnline::Err {
-                        ref value,
-                        ref mut retries,
-                    } = self.is_online
-                    {
-                        if !value.is_recoverable() {
-                            *retries += 1;
-                            if *retries < 2 {
-                                return true;
-                            }
-                        }
-                    }
                     try_handle! {
                         handle,
                         Err(err) => {
@@ -1593,7 +1688,7 @@ impl Account {
                                 .job_executor
                                 .set_job_success(job_id, false);
                             self.is_online.set_err(err);
-                            _ = self.is_online(true);
+                            _ = self.is_online(false);
                             self.main_loop_handler.send(ThreadEvent::UIEvent(
                                 UIEvent::AccountStatusChange(self.hash, None),
                             ));
@@ -1766,12 +1861,12 @@ impl Account {
                         Err(_) => { /* canceled */ }
                         Ok(Some((None, _))) => {
                             log::trace!("JobRequest::Watch stream returned None");
+                            _ = self.is_online(false);
                             self.watch(None);
-                            _ = self.is_online(true);
                         }
                         Ok(None) => {
+                            _ = self.is_online(false);
                             self.watch(None);
-                            _ = self.is_online(true);
                         }
                         Ok(Some((Some(ev), rest))) => {
                             let handle = self.main_loop_handler.job_executor.spawn(
@@ -1792,7 +1887,7 @@ impl Account {
                                         || err.is_recoverable()
                                     {
                                         self.watch(Some(Duration::from_secs(3)));
-                                        _ = self.is_online(true);
+                                        _ = self.is_online(false);
                                     } else {
                                         self.main_loop_handler
                                             .job_executor
@@ -1876,8 +1971,7 @@ impl Account {
 
     pub fn insert_job(&mut self, job_id: JobId, job: JobRequest) {
         self.active_jobs.insert(job_id, job);
-        self.active_job_instants
-            .insert(std::time::Instant::now(), job_id);
+        self.active_job_instants.insert(Instant::now(), job_id);
         self.main_loop_handler
             .send(ThreadEvent::UIEvent(UIEvent::StatusEvent(
                 StatusEvent::NewJob(job_id),
