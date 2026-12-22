@@ -949,6 +949,8 @@ impl State {
     }
 
     pub fn can_quit_cleanly(&mut self) -> bool {
+        const QUIT_TITLE: &str = "Quit meli?";
+
         let Self {
             ref mut components,
             ref context,
@@ -958,25 +960,28 @@ impl State {
             return false;
         }
         if self.context.settings.terminal.quit_confirmation() {
-            let on_confirm_cb = Box::new({
-                move |_: ComponentId, result: bool, context: &mut Context| {
-                    if !result {
-                        return;
+            if !self.overlay.values().any(|c| c.to_string() == QUIT_TITLE) {
+                let on_confirm_cb = Box::new({
+                    move |_: ComponentId, result: bool, context: &mut Context| {
+                        if !result {
+                            return;
+                        }
+                        _ = context.main_loop_handler.sender.send(ThreadEvent::Quit);
                     }
-                    _ = context.main_loop_handler.sender.send(ThreadEvent::Quit);
-                }
-            });
-            let value = Box::new(UIConfirmationDialog::new(
-                "Quit meli?",
-                vec![(true, "yes".to_string()), (false, "no".to_string())],
-                true,
-                Some(on_confirm_cb),
-                &self.context,
-            ));
-            self.context.replies.push_back(UIEvent::GlobalUIDialog {
-                value,
-                parent: None,
-            });
+                });
+                let value = Box::new(UIConfirmationDialog::new(
+                    QUIT_TITLE,
+                    vec![(true, "yes".to_string()), (false, "no".to_string())],
+                    true,
+                    Some(on_confirm_cb),
+                    &self.context,
+                ));
+                debug_assert_eq!(value.to_string(), QUIT_TITLE);
+                self.context.replies.push_back(UIEvent::GlobalUIDialog {
+                    value,
+                    parent: None,
+                });
+            }
             return false;
         }
         true

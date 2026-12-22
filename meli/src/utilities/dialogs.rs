@@ -103,7 +103,7 @@ impl<T: 'static + PartialEq + std::fmt::Debug + Clone + Sync + Send, F: 'static 
     std::fmt::Debug for Selector<T, F>
 {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Display::fmt("Selector", f)
+        write!(f, "{}", self.title)
     }
 }
 
@@ -111,7 +111,7 @@ impl<T: 'static + PartialEq + std::fmt::Debug + Clone + Sync + Send, F: 'static 
     std::fmt::Display for Selector<T, F>
 {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Display::fmt("Selector", f)
+        write!(f, "{}", self.title)
     }
 }
 
