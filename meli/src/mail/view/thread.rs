@@ -44,7 +44,10 @@ use crate::{
     accounts::JobRequest,
     components::prelude::*,
     conf::data_types::ThreadLayout,
-    mail::view::{utils::save_attachment, MailView, MailViewState},
+    mail::{
+        listing::FlagString,
+        view::{utils::save_attachment, MailView, MailViewState},
+    },
     mailbox_settings,
     terminal::{Screen, Virtual},
     types::{CallbackFn, NotificationType},
@@ -57,10 +60,11 @@ struct ThreadEntry {
     /// (indentation, `thread_node` index, line number in listing)
     indentation: usize,
     msg_hash: EnvelopeHash,
-    seen: bool,
+    is_seen: bool,
     dirty: bool,
     hidden: bool,
     heading: String,
+    flag_string: FlagString,
     timestamp: UnixTimestamp,
     mailview: Box<MailView>,
 }
@@ -212,33 +216,6 @@ impl ThreadView {
         go_to_first_unread: bool,
         context: &mut Context,
     ) {
-        #[inline(always)]
-        fn make_entry(
-            i: (usize, ThreadNodeHash, usize),
-            (account_hash, mailbox_hash, msg_hash): (AccountHash, MailboxHash, EnvelopeHash),
-            seen: bool,
-            initialize_now: bool,
-            timestamp: UnixTimestamp,
-            context: &mut Context,
-        ) -> ThreadEntry {
-            let (ind, _, _) = i;
-            ThreadEntry {
-                index: i,
-                indentation: ind,
-                mailview: Box::new(MailView::new(
-                    Some((account_hash, mailbox_hash, msg_hash)),
-                    initialize_now,
-                    context,
-                )),
-                msg_hash,
-                seen,
-                dirty: true,
-                hidden: false,
-                heading: String::new(),
-                timestamp,
-            }
-        }
-
         let collection = context.accounts[&self.coordinates.0].collection.clone();
         let Some(threads) = collection.get_threads(self.coordinates.1) else {
             return;
@@ -283,21 +260,13 @@ impl ThreadView {
         self.entries.clear();
         let mut earliest_unread = 0;
         let mut earliest_unread_entry = 0;
+        let mut width = 0;
         for (line, (ind, thread_node_hash)) in thread_iter.enumerate() {
-            let entry = if let Some(msg_hash) = threads.thread_nodes()[&thread_node_hash].message()
-            {
-                let (is_seen, timestamp) = {
-                    let Some(env_ref) = collection.get_env(msg_hash) else {
-                        continue;
-                    };
-                    if !env_ref.is_seen()
-                        && (earliest_unread == 0 || env_ref.timestamp < earliest_unread)
-                    {
-                        earliest_unread = env_ref.timestamp;
-                        earliest_unread_entry = self.entries.len();
-                    }
-                    (env_ref.is_seen(), env_ref.timestamp)
-                };
+            let thread_node = &threads.thread_nodes()[&thread_node_hash];
+            let Some(msg_hash) = thread_node.message() else {
+                continue;
+            };
+            let entry = {
                 let initialize_now = if total_entries.is_empty() {
                     false
                 } else {
@@ -316,16 +285,65 @@ impl ThreadView {
                     }
                     result
                 };
-                make_entry(
-                    (ind, thread_node_hash, line),
-                    (account_hash, mailbox_hash, msg_hash),
-                    is_seen,
-                    initialize_now || expanded_hash == Some(msg_hash),
-                    timestamp,
-                    context,
-                )
-            } else {
-                continue;
+                let Some(env_ref) = collection.get_env(msg_hash) else {
+                    continue;
+                };
+                if !env_ref.is_seen()
+                    && (earliest_unread == 0 || env_ref.timestamp < earliest_unread)
+                {
+                    earliest_unread = env_ref.timestamp;
+                    earliest_unread_entry = self.entries.len();
+                }
+                {
+                    let initialize_now = initialize_now || expanded_hash == Some(msg_hash);
+                    let from = Address::display_name_slice(env_ref.from(), None);
+                    let date = timestamp_to_string(env_ref.date(), Some("%Y-%m-%d %H:%M\0"), true);
+                    let is_seen = env_ref.is_seen();
+                    let flag_string = FlagString::new(
+                        env_ref.flags(),
+                        false,
+                        false,
+                        !env_ref.is_seen(),
+                        env_ref.has_attachments(),
+                        context,
+                        (account_hash, mailbox_hash),
+                    );
+                    let heading = if thread_node.show_subject() {
+                        let subject = env_ref.subject();
+                        format!(
+                            "{date} {subject:`>indent$} {from}",
+                            indent = 2 * ind + subject.grapheme_width(),
+                        )
+                    } else {
+                        format!(
+                            "{date} {from:`>indent$}",
+                            indent = 2 * ind + from.grapheme_width()
+                        )
+                    };
+                    let timestamp = env_ref.timestamp;
+                    // MailView::new might try getting a mutable env reference, so drop it
+                    drop(env_ref);
+                    let mailview = Box::new(MailView::new(
+                        Some((account_hash, mailbox_hash, msg_hash)),
+                        initialize_now,
+                        context,
+                    ));
+
+                    let entry = ThreadEntry {
+                        index: (ind, thread_node_hash, line),
+                        indentation: ind,
+                        mailview,
+                        msg_hash,
+                        is_seen,
+                        dirty: true,
+                        hidden: false,
+                        flag_string,
+                        heading,
+                        timestamp,
+                    };
+                    width = width.max(entry.heading.grapheme_width() + 1);
+                    entry
+                }
             };
             match expanded_hash {
                 Some(expanded_hash) if expanded_hash == entry.msg_hash => {
@@ -352,79 +370,54 @@ impl ThreadView {
         }
 
         let height = self.entries.len();
-        let mut width = 0;
 
-        for e in &mut self.entries {
-            let Some(env_ref) = context.accounts[&self.coordinates.0]
-                .collection
-                .get_env(e.msg_hash)
-            else {
-                continue;
-            };
-            let thread_node = &threads.thread_nodes()[&e.index.1];
-            let from = Address::display_name_slice(env_ref.from(), None);
-            let date = timestamp_to_string(env_ref.date(), Some("%Y-%m-%d %H:%M\0"), true);
-            e.heading = if thread_node.show_subject() {
-                let subject = env_ref.subject();
-                format!(
-                    "{date} {subject:`>indent$} {from}",
-                    indent = 2 * e.index.0 + subject.grapheme_width(),
-                )
-            } else {
-                format!(
-                    "{date} {from:`>indent$}",
-                    indent = 2 * e.index.0 + from.grapheme_width()
-                )
-            };
-            width = width.max(e.heading.grapheme_width() + 1);
-        }
         if !self.content.resize_with_context(width, height, context) {
             return;
         }
         let theme_default = crate::conf::theme_value(context, "theme_default");
         let highlight_theme = crate::conf::theme_value(context, "theme_default");
-        if self.reversed {
-            for (y, e) in self.entries.iter().rev().enumerate() {
-                {
-                    let area = self
-                        .content
-                        .area()
-                        .skip_rows(y)
-                        .take(e.heading.grapheme_width() + 1, height - 1);
-                    self.content.grid_mut().write_string(
-                        &e.heading,
-                        if e.seen {
-                            &theme_default
-                        } else {
-                            &highlight_theme
-                        },
-                        area,
-                        None,
-                        None,
-                    );
-                }
-            }
+        let flag_width = self
+            .entries
+            .iter()
+            .map(|e| e.flag_string.grapheme_width())
+            .max()
+            .unwrap_or(0);
+        let iter: &mut dyn Iterator<Item = (usize, &ThreadEntry)> = if self.reversed {
+            &mut self.entries.iter().rev().enumerate()
         } else {
-            for (y, e) in self.entries.iter().enumerate() {
-                {
-                    let area = self
-                        .content
-                        .area()
-                        .skip_rows(y)
-                        .take(e.heading.grapheme_width(), height - 1);
-                    self.content.grid_mut().write_string(
-                        &e.heading,
-                        if e.seen {
-                            &theme_default
-                        } else {
-                            &highlight_theme
-                        },
-                        area,
-                        None,
-                        None,
-                    );
-                }
+            &mut self.entries.iter().enumerate()
+        };
+        for (y, e) in iter {
+            let area = self
+                .content
+                .area()
+                .skip_rows(y)
+                .take(flag_width + 1 + e.heading.grapheme_width(), height - 1);
+            let (x, y) = self.content.grid_mut().write_string(
+                &e.flag_string,
+                if e.is_seen {
+                    &theme_default
+                } else {
+                    &highlight_theme
+                },
+                area,
+                None,
+                None,
+            );
+            if y > 0 {
+                continue;
             }
+            self.content.grid_mut().write_string(
+                &e.heading,
+                if e.is_seen {
+                    &theme_default
+                } else {
+                    &highlight_theme
+                },
+                area.skip(x.max(flag_width), y),
+                None,
+                None,
+            );
         }
         self.visible_entries = vec![(0..self.entries.len()).collect()];
     }
@@ -1027,8 +1020,8 @@ impl Component for ThreadView {
                         else {
                             continue;
                         };
-                        e.dirty = e.seen != seen;
-                        e.seen = seen;
+                        e.dirty = e.is_seen != seen;
+                        e.is_seen = seen;
                         e.mailview.process_event(
                             &mut UIEvent::EnvelopeRename(*old_hash, *new_hash),
                             context,
@@ -1047,8 +1040,8 @@ impl Component for ThreadView {
                         else {
                             continue;
                         };
-                        e.dirty = e.seen != seen;
-                        e.seen = seen;
+                        e.dirty = e.is_seen != seen;
+                        e.is_seen = seen;
                         e.mailview
                             .process_event(&mut UIEvent::EnvelopeUpdate(*env_hash), context);
                         self.set_dirty(true);

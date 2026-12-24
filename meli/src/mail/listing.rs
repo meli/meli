@@ -530,7 +530,7 @@ column_str!(struct FlagString(String));
 column_str!(struct TagString(String, SmallVec<[Option<Color>; 8]>));
 
 impl FlagString {
-    pub(self) fn new(
+    pub fn new(
         f: Flag,
         is_selected: bool,
         is_snoozed: bool,
