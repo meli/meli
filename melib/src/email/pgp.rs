@@ -72,7 +72,7 @@ bitflags! {
         const DANE  = 0b100;
         /// Locate a key using the Web Key Directory protocol.
         const WKD  = 0b1000;
-        /// Using DNS Service Discovery, check the domain in question for any LDAP keyservers to use. If this fails, attempt to locate the key using the PGP Universal method of checking ‘ldap://keys.(thedomain)’.
+        /// Using DNS Service Discovery, check the domain in question for any LDAP keyservers to use. If this fails, attempt to locate the key using the PGP Universal method of checking <ldap://keys.(thedomain)>.
         const LDAP = 0b10000;
         /// Locate a key using a keyserver.
         const KEYSERVER  = 0b100000;
