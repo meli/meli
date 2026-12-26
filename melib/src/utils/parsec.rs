@@ -388,7 +388,7 @@ pub fn any_char(input: &str) -> Result<'_, char> {
     input
         .chars()
         .next()
-        .map_or_else(|| Err(input), |next| Ok((&input[next.len_utf8()..], next)))
+        .map_or(Err(input), |next| Ok((&input[next.len_utf8()..], next)))
 }
 
 pub fn string<'a>() -> impl Parser<'a, String> {

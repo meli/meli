@@ -443,13 +443,10 @@ where
 
             TIMEZONE_ABBR
                 .binary_search_by(|probe| probe.0.cmp(rest))
-                .map_or_else(
-                    |_| 0,
-                    |idx| {
-                        let (hr_offset, min_offset) = TIMEZONE_ABBR[idx].1;
-                        (hr_offset as i64) * 60 * 60 + (min_offset as i64) * 60
-                    },
-                )
+                .map_or(0, |idx| {
+                    let (hr_offset, min_offset) = TIMEZONE_ABBR[idx].1;
+                    (hr_offset as i64) * 60 * 60 + (min_offset as i64) * 60
+                })
         };
         return Ok(tm_to_secs(new_tm)
             .map(|res| (res - tm_gmtoff) as u64)
@@ -508,13 +505,10 @@ where
 
             TIMEZONE_ABBR
                 .binary_search_by(|probe| probe.0.cmp(rest))
-                .map_or_else(
-                    |_| 0,
-                    |idx| {
-                        let (hr_offset, min_offset) = TIMEZONE_ABBR[idx].1;
-                        (hr_offset as i64) * 60 * 60 + (min_offset as i64) * 60
-                    },
-                )
+                .map_or(0, |idx| {
+                    let (hr_offset, min_offset) = TIMEZONE_ABBR[idx].1;
+                    (hr_offset as i64) * 60 * 60 + (min_offset as i64) * 60
+                })
         };
         return Ok(tm_to_secs(new_tm)
             .map(|res| (res - tm_gmtoff) as u64)
