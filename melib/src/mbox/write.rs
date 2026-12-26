@@ -134,7 +134,7 @@ impl MboxFormat {
                     .chain(if tags.is_empty() {
                         None
                     } else {
-                        Some((HeaderName::X_KEYWORDS, tags.as_slice().join(" ")))
+                        Some((HeaderName::X_KEYWORDS, tags.join(" ")))
                     })
                 } {
                     writer.write_fmt(format_args!("{h}: "))?;

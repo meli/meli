@@ -632,7 +632,7 @@ impl MailBackend for NntpType {
             {
                 if bytes
                     .find(b"\r\n\r\n")
-                    .map(|pos| bytes.as_slice().split_at(pos).0)
+                    .map(|pos| bytes.split_at(pos).0)
                     .filter(|hdrs| {
                         !hdrs.starts_with(b"Newsgroups: ")
                             && !hdrs.contains_subsequence(b"\nNewsgroups: ")

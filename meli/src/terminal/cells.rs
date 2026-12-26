@@ -2341,7 +2341,7 @@ of the house!’ (Which was very likely true.)";
 
         for mid in 0..row_iters.len() {
             assert_eq!(mid, row_iters[mid].row_index());
-            let (left, right) = row_iters.as_slice().split_at(mid);
+            let (left, right) = row_iters.split_at(mid);
             let mid = &right[0];
             assert!(area.contains(mid.area()));
             for l in left {
