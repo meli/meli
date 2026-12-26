@@ -1020,9 +1020,9 @@ impl ReplyCode {
 }
 
 /// Parse a [`ReplyCode`] from a string slice of three digits, e.g. `"250"`.
-impl TryFrom<&'_ str> for ReplyCode {
+impl TryFrom<&str> for ReplyCode {
     type Error = Error;
-    fn try_from(val: &'_ str) -> Result<Self> {
+    fn try_from(val: &str) -> Result<Self> {
         if val.len() != 3 {
             log::debug!("{}", val);
         }
@@ -1059,6 +1059,15 @@ impl TryFrom<&'_ str> for ReplyCode {
             "555" => Ok(_555),
             _ => Err(Error::new(format!("Unknown SMTP reply code: {val}"))),
         }
+    }
+}
+
+/// Parse a [`ReplyCode`] from a string slice of three digits, e.g. `"250"`.
+impl core::str::FromStr for ReplyCode {
+    type Err = Error;
+
+    fn from_str(val: &str) -> Result<Self> {
+        Self::try_from(val)
     }
 }
 

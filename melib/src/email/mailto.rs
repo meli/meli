@@ -170,3 +170,11 @@ impl TryFrom<&str> for Mailto {
             })
     }
 }
+
+impl core::str::FromStr for Mailto {
+    type Err = Error;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        Self::try_from(value)
+    }
+}

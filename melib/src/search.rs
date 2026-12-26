@@ -152,6 +152,14 @@ impl TryFrom<&str> for Query {
     }
 }
 
+impl core::str::FromStr for Query {
+    type Err = crate::error::Error;
+
+    fn from_str(t: &str) -> crate::error::Result<Self> {
+        Self::try_from(t)
+    }
+}
+
 pub mod query_parser {
     use super::*;
 

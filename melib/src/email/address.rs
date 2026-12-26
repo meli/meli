@@ -385,6 +385,14 @@ impl TryFrom<&str> for Address {
     }
 }
 
+impl core::str::FromStr for Address {
+    type Err = Error;
+
+    fn from_str(val: &str) -> Result<Self> {
+        Self::try_from(val)
+    }
+}
+
 impl serde::Serialize for Address {
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
     where
