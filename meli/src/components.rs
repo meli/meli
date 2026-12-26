@@ -20,12 +20,13 @@
  */
 
 //! Components visual and logical separations of application interfaces.
+//!
+//! They can draw on the terminal and receive events, but also do other stuff
+//! as well.
+//!
+//! See also the [`Component`] trait for more details.
+
 use indexmap::IndexMap;
-///
-/// They can draw on the terminal and receive events, but also do other stuff
-/// as well.
-/// For an example, see the [`notifications`] module.
-/// See also the [`Component`] trait for more details.
 use smallvec::SmallVec;
 use uuid::Uuid;
 
