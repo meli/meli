@@ -1658,10 +1658,10 @@ impl Account {
                         .and_then(|inner| inner)
                     {
                         Ok(()) => {
+                            let was_disconnected =
+                                matches!(self.is_online, IsOnline::Err { .. } | IsOnline::Uninit);
                             self.is_online = IsOnline::True;
-                            if matches!(self.is_online, IsOnline::Err { .. })
-                                || matches!(self.is_online, IsOnline::Uninit)
-                            {
+                            if was_disconnected {
                                 self.watch(None);
                                 self.init_account_contacts();
                             }
@@ -1694,10 +1694,13 @@ impl Account {
                             ));
                         },
                         () => {
-                            if matches!(self.is_online, IsOnline::Err { .. }) {
-                                self.watch(None);
-                            }
+                            let was_disconnected =
+                                matches!(self.is_online, IsOnline::Err { .. } | IsOnline::Uninit);
                             self.is_online = IsOnline::True;
+                            if was_disconnected {
+                                self.watch(None);
+                                self.init_account_contacts();
+                            }
                             self.main_loop_handler.send(ThreadEvent::UIEvent(
                                 UIEvent::AccountStatusChange(self.hash, None),
                             ));
@@ -1858,13 +1861,12 @@ impl Account {
                     log::trace!("JobRequest::Watch event");
                     is_canceled! { handle };
                     match handle.chan.try_recv() {
-                        Err(_) => { /* canceled */ }
-                        Ok(Some((None, _))) => {
-                            log::trace!("JobRequest::Watch stream returned None");
-                            _ = self.is_online(false);
+                        Err(_) => {
+                            /* canceled */
                             self.watch(None);
                         }
-                        Ok(None) => {
+                        Ok(Some((None, _))) | Ok(None) => {
+                            log::trace!("JobRequest::Watch stream returned None");
                             _ = self.is_online(false);
                             self.watch(None);
                         }
@@ -1886,7 +1888,6 @@ impl Account {
                                         )
                                         || err.is_recoverable()
                                     {
-                                        self.watch(Some(Duration::from_secs(3)));
                                         _ = self.is_online(false);
                                     } else {
                                         self.main_loop_handler
