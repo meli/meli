@@ -79,12 +79,15 @@ impl NntpStream {
             .await?;
 
         let stream = {
-            let addr = (hostname.as_str(), server_conf.port);
+            let addr = (hostname.clone(), server_conf.port);
+            let timeout = server_conf.timeout;
             Async::new({
-                Connection::new_tcp(tcp_stream_connect(
-                    addr,
-                    Some(std::time::Duration::new(16, 0)),
-                )?)
+                Connection::new_tcp(
+                    smol::unblock(move || {
+                        tcp_stream_connect(addr, Some(timeout.unwrap_or(Duration::from_secs(16))))
+                    })
+                    .await?,
+                )
                 .trace(server_conf.trace)
                 .with_id("nntp")
             })?
