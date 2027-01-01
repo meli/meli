@@ -323,6 +323,7 @@ mod tests {
 
     use super::*;
 
+    // [ref:DEBT] [ref:FIXME]: replace with local test
     #[test]
     #[ignore = "accesses the internet/network"]
     #[cfg(feature = "http")]
@@ -334,6 +335,7 @@ mod tests {
         eprintln!("{:?}", block_on(lore.fetch("all", msg_id).unwrap()));
     }
 
+    // [ref:DEBT] [ref:FIXME]: replace with local test
     #[test]
     #[ignore = "accesses the internet/network"]
     #[cfg(feature = "http")]
