@@ -649,38 +649,33 @@ impl MailBackend for ImapType {
                 _ => false,
             };
 
-            let mut watch_kit: Pin<Box<dyn Stream<Item = Result<BackendEvent>> + Send>> =
-                if has_idle {
-                    Box::pin(idle(ImapWatchKit {
-                        conn: ImapConnection::new(
-                            server_conf.clone(),
-                            format!(
-                                "{}-watch-IDLE",
-                                uid_store.account_name.as_ref().trim_at_boundary(25)
-                            )
-                            .into(),
-                            uid_store.clone(),
-                            false,
-                        ),
-                        main_conn: main_conn.clone(),
-                        uid_store: uid_store.clone(),
-                    }))
-                } else {
-                    Box::pin(poll_with_examine(ImapWatchKit {
-                        conn: ImapConnection::new(
-                            server_conf.clone(),
-                            format!(
-                                "{}-watch-poll_with_EXAMINE",
-                                uid_store.account_name.as_ref().trim_at_boundary(25)
-                            )
-                            .into(),
-                            uid_store.clone(),
-                            false,
-                        ),
-                        main_conn: main_conn.clone(),
-                        uid_store: uid_store.clone(),
-                    }))
+            let mut watch_kit: Pin<Box<dyn Stream<Item = Result<BackendEvent>> + Send>> = {
+                let conn = ImapConnection::new(
+                    server_conf.clone(),
+                    format!(
+                        "{name}-watch-{strategy}",
+                        name = uid_store.account_name.as_ref().trim_at_boundary(25),
+                        strategy = if has_idle {
+                            "IDLE"
+                        } else {
+                            "poll_with_EXAMINE"
+                        }
+                    )
+                    .into(),
+                    uid_store.clone(),
+                    false,
+                );
+                let kit = ImapWatchKit {
+                    conn,
+                    main_conn: main_conn.clone(),
+                    uid_store: uid_store.clone(),
                 };
+                if has_idle {
+                    Box::pin(kit.idle())
+                } else {
+                    Box::pin(kit.poll_with_examine())
+                }
+            };
             while let Some(ev) = watch_kit.next().await {
                 match ev {
                     Ok(ok) => emitter.emit(ok).await,
