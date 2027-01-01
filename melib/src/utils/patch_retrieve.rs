@@ -325,23 +325,6 @@ mod tests {
 
     #[test]
     #[ignore = "accesses the internet/network"]
-    #[cfg(feature = "nntp")]
-    fn test_lore_nntp_fetch() {
-        let lore = PublicInboxNNTP {
-            server_hostname: "nntp.lore.kernel.org".to_string(),
-            port: None,
-        };
-        let msg_id = "20240910-rust-pl011-v10-8-85a89ee33c40@linaro.org";
-        let mail = block_on(
-            lore.fetch("qemu-devel.nongnu.org", MessageID::new(msg_id))
-                .unwrap(),
-        )
-        .unwrap();
-        eprintln!("{}", String::from_utf8_lossy(&mail.as_mbox()));
-    }
-
-    #[test]
-    #[ignore = "accesses the internet/network"]
     #[cfg(feature = "http")]
     fn test_lore_http_fetch() {
         let lore = PublicInboxHTTP::new("https://lore.kernel.org").unwrap();
